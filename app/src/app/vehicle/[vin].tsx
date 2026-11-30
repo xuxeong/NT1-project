@@ -1,6 +1,17 @@
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  Animated,
+  Easing,
+  Image,
+  PanResponder,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 import MapView, { Marker, Polyline } from 'react-native-maps';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -36,14 +47,14 @@ import { StatusChip, type ChipTone } from '@/components/StatusChip';
 import { DriveTypeSheet } from '@/components/DriveTypeSheet';
 import { SensorStatusSheet } from '@/components/SensorStatusSheet';
 import { TaskInfoSheet } from '@/components/TaskInfoSheet';
-import { C_TRACK_CENTER } from '@/constants/map';
+import { C_TRACK_CENTER, MAP_ATTRIBUTION } from '@/constants/map';
 import { useAsync } from '@/hooks/useAsync';
 import { useUserLocation } from '@/hooks/useUserLocation';
-import { fetchMockRoute, fetchMockVehicle, sendMockAction, sendMockFaultReport } from '@/mocks/mockServer';
+import { fetchRoute, fetchVehicle, sendVehicleAction, sendVehicleFaultReport, userMessage } from '@/remote';
 import type { VehicleAction } from '@/mocks/vehicleActions';
-import { useAuth } from '@/state/auth';
-import { useNotifications } from '@/state/notifications';
-import { useToast } from '@/state/toast';
+import { useAuth } from '@/store/auth';
+import { useNotifications } from '@/store/notifications';
+import { useToast } from '@/store/toast';
 import { colors, radius, typography } from '@/theme';
 import type { LatLng, OperationStatus, Vehicle } from '@/types/vehicle';
 import {
@@ -71,7 +82,6 @@ const closeDetail = () => (router.canGoBack() ? router.back() : router.replace('
 
 /**
  * 주행 중일 때 차량 상태를 다시 불러오는 주기 (서버 실시간 위치 갱신과 같은 1초).
- * TODO(한정혁): 연동 시 1초 주기 조회 또는 /ws/telemetry로 바꿔 주세요.
  */
 const LIVE_REFRESH_MS = 1000;
 
@@ -82,9 +92,9 @@ const LIVE_REFRESH_MS = 1000;
  * 차량 상세 (Figma: 차량 상세 화면 · 대기 / 작업 중 / 일시 정지 / 전원 꺼짐).
  * 차량 상태에 따라 가운데 영역과 버튼이 바뀝니다.
  *
- * 지금은 서버 연동 전이라 버튼을 누르면 화면 안에서만 상태가 바뀝니다 (mocks/mockServer.ts).
+ * 서버(Mock 서버)와 통신합니다 (api/). 버튼을 누르면 서버에 요청하고, 성공하면 서버의 바뀐 상태로 갱신합니다.
+ * 서버 없이 화면만 볼 때는 app/.env.local에 EXPO_PUBLIC_USE_MOCK=1 (화면 안에서만 상태가 바뀜).
  * 불러오는 중에는 회색 뼈대, 실패하면 오류 안내, 버튼 요청 중에는 버튼 로딩, 요청 실패는 토스트로 보여 줍니다.
- * TODO(한정혁): 서버 API 응답으로 vehicle 상태를 갱신하도록 바꿔 주세요.
  */
 export default function VehicleDetailScreen() {
   const { vin } = useLocalSearchParams<{ vin: string }>();
@@ -95,7 +105,7 @@ export default function VehicleDetailScreen() {
   const { manager } = useAuth();
   /** 구현 범위에서 제외된 제어 기능 (NT1 11/16 확정). 화면에는 두고 누르면 안내만 합니다. */
   const comingSoon = () => showToast('추후 지원 예정인 기능이에요', 'info');
-  const { data, loading, error, reload } = useAsync(() => fetchMockVehicle(vin), [vin]);
+  const { data, loading, error, reload } = useAsync(() => fetchVehicle(vin), [vin]);
   const [vehicle, setVehicle] = useState<Vehicle | undefined>(undefined);
   /** 서버 응답을 기다리는 제어 요청 (그동안 해당 버튼에 로딩 표시) */
   const [pending, setPending] = useState<VehicleAction | null>(null);
@@ -105,6 +115,75 @@ export default function VehicleDetailScreen() {
   const [sensorSheetOpen, setSensorSheetOpen] = useState(false);
   const [faultOpen, setFaultOpen] = useState(false);
   const [powerOffConfirmOpen, setPowerOffConfirmOpen] = useState(false);
+
+  // ── 아래 시트: 지도 위에 떠 있고, 손잡이(와 차량 정보 줄)를 손가락으로 끌면 시트가 따라서 내려가고 올라옵니다.
+  //    지도 크기는 그대로라서 끊김이 없고, 놓으면 접힘/펼침 중 가까운 쪽으로 붙습니다. ──
+  const { height: windowHeight } = useWindowDimensions();
+  /** 시트가 아래로 내려간 거리. 0 = 펼침, 최대값 = 접힘(손잡이와 차량 정보 줄만 보임) */
+  const sheetOffset = useRef(new Animated.Value(0)).current;
+  /** 시트 전체 높이. 처음 재기 전에는 null (그동안 시트를 보이지 않게 둠) */
+  const [sheetH, setSheetH] = useState<number | null>(null);
+  /** 손잡이 + 차량 정보 줄의 높이. 접으면 이 부분만 남깁니다 */
+  const [headerHeight, setHeaderHeight] = useState(0);
+  const [sheetCollapsed, setSheetCollapsed] = useState(false);
+  // 끄는 동안 쓰는 최신 값 (PanResponder는 한 번만 만들어서 state 대신 ref로 읽음)
+  const sheetLive = useRef({ offset: 0, max: 0, start: 0, collapsed: false });
+  sheetLive.current.max = Math.max((sheetH ?? 0) - (headerHeight + 8 + insets.bottom), 0);
+
+  useEffect(() => {
+    const id = sheetOffset.addListener(({ value }) => {
+      sheetLive.current.offset = value;
+    });
+    return () => sheetOffset.removeListener(id);
+  }, [sheetOffset]);
+
+  const settleSheet = (to: number) => {
+    sheetLive.current.collapsed = to > 0;
+    setSheetCollapsed(sheetLive.current.collapsed);
+    Animated.timing(sheetOffset, {
+      toValue: to,
+      duration: 220,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: false,
+    }).start();
+  };
+  const settleSheetRef = useRef(settleSheet);
+  settleSheetRef.current = settleSheet;
+
+  const sheetResponder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onPanResponderGrant: () => {
+        sheetOffset.stopAnimation();
+        sheetLive.current.start = sheetLive.current.offset;
+      },
+      onPanResponderMove: (_, g) => {
+        const { max, start } = sheetLive.current;
+        sheetOffset.setValue(Math.max(0, Math.min(max, start + g.dy))); // 아래로 끌면(dy>0) 내려감
+      },
+      onPanResponderRelease: (_, g) => {
+        const { max, offset, collapsed } = sheetLive.current;
+        const tap = Math.abs(g.dx) < 6 && Math.abs(g.dy) < 6;
+        let to: number;
+        if (tap) to = collapsed ? 0 : max; // 짧게 누르면 접기/펴기를 번갈아
+        else if (Math.abs(g.vy) > 0.4) to = g.vy > 0 ? max : 0; // 빠르게 쓸면 쓴 방향으로
+        else to = offset > max / 2 ? max : 0; // 천천히 끌었으면 가까운 쪽으로
+        settleSheetRef.current(to);
+      },
+      onPanResponderTerminate: () => {
+        const { max, offset } = sheetLive.current;
+        settleSheetRef.current(offset > max / 2 ? max : 0);
+      },
+    }),
+  ).current;
+
+  /** 시트 높이를 잴 때마다: 접힌 상태였다면 접힌 채로 새 높이에 맞춥니다 */
+  const onSheetLayout = (height: number) => {
+    setSheetH(height);
+    if (sheetLive.current.collapsed) {
+      sheetOffset.setValue(Math.max(height - (headerHeight + 8 + insets.bottom), 0));
+    }
+  };
 
   useEffect(() => {
     if (data) setVehicle(data);
@@ -134,7 +213,7 @@ export default function VehicleDetailScreen() {
       if (!driving) return;
       const timer = setInterval(() => {
         if (pendingRef.current) return;
-        fetchMockVehicle(vin)
+        fetchVehicle(vin)
           .then((next) => {
             if (!next || pendingRef.current) return;
             setVehicle(next);
@@ -158,7 +237,7 @@ export default function VehicleDetailScreen() {
   useEffect(() => {
     if (!activeMission) return;
     let cancelled = false;
-    fetchMockRoute(vin)
+    fetchRoute(vin)
       .then((path) => !cancelled && setRoute(path))
       .catch(() => !cancelled && setRoute([]));
     return () => {
@@ -166,15 +245,17 @@ export default function VehicleDetailScreen() {
     };
   }, [vin, activeMission, missionKey]);
 
-  // 주행 중에는 차량 위치가 바뀔 때마다 지도 가운데로 옮겨서 차량을 따라갑니다 (확대 정도는 그대로).
-  // 이 지도는 위쪽 버튼 줄만큼 mapPadding이 있어서, 버튼에 가리지 않는 영역의 가운데에 차량이 옵니다.
-  const [mapReady, setMapReady] = useState(false);
+  // 지도는 평소에는 차량이 움직여도 따라가지 않습니다.
+  // 시트 오른쪽 위의 '차량 위치로 이동' 버튼을 누르면 그때부터 차량을 계속 따라가고, 다시 누르면 멈춥니다.
+  // 사용자가 지도를 손으로 움직이면(onPanDrag)도 따라가기를 멈춥니다 (확대 정도는 그대로).
+  // 이 지도는 위쪽 버튼 줄과 시트만큼 mapPadding이 있어서, 가리지 않는 영역의 가운데에 차량이 옵니다.
+  const [following, setFollowing] = useState(false);
   const followLat = vehicle?.position.lat;
   const followLng = vehicle?.position.lng;
   useEffect(() => {
-    if (!mapReady || !driving || followLat === undefined || followLng === undefined) return;
+    if (!following || followLat === undefined || followLng === undefined) return;
     mapRef.current?.animateCamera({ center: { latitude: followLat, longitude: followLng } }, { duration: 800 });
-  }, [mapReady, driving, followLat, followLng]);
+  }, [following, followLat, followLng]);
 
   const topBar = (onSensorsPress?: () => void, onFaultPress?: () => void) => (
     <View style={[styles.topBar, { paddingTop: insets.top + 6 }]} pointerEvents="box-none">
@@ -246,10 +327,11 @@ export default function VehicleDetailScreen() {
     setPending(actions[actions.length - 1]);
     try {
       let next = vehicle;
-      for (const a of actions) next = await sendMockAction(next, a);
+      for (const a of actions) next = await sendVehicleAction(next, a);
       setVehicle(next);
-    } catch {
-      showToast('요청을 보내지 못했어요. 다시 시도해 주세요');
+    } catch (e) {
+      // 서버가 거절한 이유(예: 주행 중에는 취소할 수 없음)를 그대로 알려 줍니다.
+      showToast(userMessage(e));
     } finally {
       setPending(null);
     }
@@ -257,7 +339,7 @@ export default function VehicleDetailScreen() {
 
   /** 고장 신고 (FaultReportModal에서 호출). 실패하면 예외를 그대로 넘겨 화면에 오류 문구를 띄웁니다. */
   const reportFault = async (reason: string) => {
-    const next = await sendMockFaultReport(vehicle, reason, manager?.userId ?? '');
+    const next = await sendVehicleFaultReport(vehicle, reason, manager?.userId ?? '');
     setVehicle(next);
     setFaultOpen(false);
     showToast('고장 신고를 접수했어요');
@@ -288,16 +370,17 @@ export default function VehicleDetailScreen() {
   return (
     <View style={styles.screen}>
       {/* ── 지도 ── */}
-      <View style={styles.mapArea}>
+      <View style={StyleSheet.absoluteFill}>
         <OsmMap
           ref={mapRef}
-          onMapReady={() => setMapReady(true)}
           key={vehicle.vin}
           style={StyleSheet.absoluteFill}
-          attributionStyle={styles.attribution}
+          onPanDrag={() => setFollowing(false)}
+          // 출처 표시는 시트를 따라 움직이도록 시트 위에 따로 그립니다 (아래 sheetAttribution)
+          attributionStyle={styles.attributionHidden}
           initialRegion={{ latitude: lat, longitude: lng, latitudeDelta: 0.004, longitudeDelta: 0.004 }}
-          // 위쪽 버튼 줄과 아래 시트에 가려지지 않는 영역의 가운데에 차량이 오도록 여백을 줍니다.
-          mapPadding={{ top: insets.top + 48, right: 0, bottom: 24, left: 0 }}
+          // 위쪽 버튼 줄과 펼친 시트에 가려지지 않는 영역의 가운데에 차량이 오도록 여백을 줍니다.
+          mapPadding={{ top: insets.top + 48, right: 0, bottom: Math.max((sheetH ?? windowHeight * 0.5) - 24, 0), left: 0 }}
         >
           {inMission && route.length > 1 && (
             <>
@@ -325,12 +408,25 @@ export default function VehicleDetailScreen() {
       </View>
 
       {/* ── 바텀 시트 ── */}
-      <View style={styles.sheet}>
-        <ScrollView
-          style={styles.sheetScroll}
-          contentContainerStyle={[styles.sheetContent, { paddingBottom: 8 + insets.bottom }]}
-          bounces={false}
-          showsVerticalScrollIndicator={false}
+      <Animated.View
+        style={[
+          styles.sheetFloat,
+          // 높이를 재기 전에는 보이지 않게 둡니다 (처음에 위로 튀어 보이지 않도록)
+          { opacity: sheetH === null ? 0 : 1, transform: [{ translateY: sheetOffset }] },
+        ]}
+        onLayout={(e) => onSheetLayout(e.nativeEvent.layout.height)}
+      >
+        {/* 지도 출처 표시(OSM 이용 조건): 시트 윗변에 붙어 함께 움직여서 시트에 가려지지 않습니다 */}
+        <Text style={styles.sheetAttribution}>{MAP_ATTRIBUTION}</Text>
+
+        {/* 손잡이 + 차량 정보 줄: 여기를 끌어서 시트를 내리고 올립니다 */}
+        <View
+          style={styles.sheetHeader}
+          onLayout={(e) => setHeaderHeight(e.nativeEvent.layout.height)}
+          accessible
+          accessibilityRole="button"
+          accessibilityLabel={sheetCollapsed ? '차량 정보 펼치기' : '차량 정보 접고 지도 크게 보기'}
+          {...sheetResponder.panHandlers}
         >
           <View style={styles.handle} />
 
@@ -350,7 +446,14 @@ export default function VehicleDetailScreen() {
               </View>
             </View>
           </View>
+        </View>
 
+        <ScrollView
+          style={{ maxHeight: Math.max(windowHeight * 0.82 - headerHeight, 0) }}
+          contentContainerStyle={[styles.sheetScrollContent, { paddingBottom: 8 + insets.bottom }]}
+          bounces={false}
+          showsVerticalScrollIndicator={false}
+        >
           {/* 04 주행 가능 · 15 배터리 · 16 통신 지연 · 07/08 기어(속도)·주행 모드 */}
           <View style={styles.stats}>
             <StatCell label="주행 가능" value={`${Math.round(vehicle.mile)}`} unit="km" />
@@ -483,7 +586,24 @@ export default function VehicleDetailScreen() {
             </View>
           </View>
         </ScrollView>
-      </View>
+      </Animated.View>
+
+      {/* 차량 위치로 이동: 시트 오른쪽 위에 붙어서 시트와 함께 움직입니다 (시트 바깥은 터치가 안 되어 따로 둠) */}
+      <Animated.View
+        pointerEvents="box-none"
+        style={[
+          styles.locateWrap,
+          { bottom: (sheetH ?? 0) + 26, opacity: sheetH === null ? 0 : 1, transform: [{ translateY: sheetOffset }] },
+        ]}
+      >
+        <FloatingButton
+          label={following ? '차량 따라가기 끄기' : '차량 위치로 이동하고 따라가기'}
+          style={[styles.locateButton, following && styles.locateButtonOn]}
+          onPress={() => setFollowing((on) => !on)}
+        >
+          <CalibrateIcon width={20} height={20} />
+        </FloatingButton>
+      </Animated.View>
 
       <DriveTypeSheet
         visible={driveTypeOpen}
@@ -573,6 +693,35 @@ const styles = StyleSheet.create({
   },
   sheetScroll: { flexGrow: 0 },
   sheetContent: { paddingHorizontal: 20, paddingTop: 8, gap: 16 },
+  // 지도 위에 떠 있고 끌어서 내리고 올리는 시트 (차량 상세)
+  sheetFloat: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: colors.sheet,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    boxShadow: '0px -4px 20px rgba(13, 18, 23, 0.07)',
+  },
+  sheetHeader: { paddingHorizontal: 20, paddingTop: 8, paddingBottom: 16, gap: 16 },
+  sheetScrollContent: { paddingHorizontal: 20, gap: 16 },
+  // 시트 오른쪽 위의 '차량 위치로 이동·따라가기' 버튼 (출처 표시 문구 위)
+  locateWrap: { position: 'absolute', right: 16 },
+  locateButton: { width: 44, height: 44, borderRadius: 22 },
+  // 따라가는 중이면 파란 테두리로 표시합니다
+  locateButtonOn: { borderWidth: 2, borderColor: colors.accent },
+  // OsmMap 안의 출처 표시는 숨기고 시트 윗변에 같은 문구를 따로 그립니다
+  attributionHidden: { display: 'none' },
+  sheetAttribution: {
+    position: 'absolute',
+    right: 4,
+    top: -18,
+    fontSize: 10,
+    color: colors.textSecondary,
+    backgroundColor: 'rgba(255,255,255,0.8)',
+    paddingHorizontal: 4,
+  },
   handle: { alignSelf: 'center', width: 36, height: 4, borderRadius: 2, backgroundColor: colors.hairline },
   // 오류 안내가 시트 가운데쯤 오도록 위아래 여백 (Figma: 차량 상세 화면 · 연결 오류)
   sheetError: { paddingTop: 72, paddingBottom: 120 },

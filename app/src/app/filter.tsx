@@ -13,7 +13,7 @@ import {
   type BatteryFilter,
   type ServiceFilter,
   type StatusFilter,
-} from '@/state/vehicleFilter';
+} from '@/store/vehicleFilter';
 import { colors, typography } from '@/theme';
 import { OutlineButton, PrimaryButton } from '@/ui';
 

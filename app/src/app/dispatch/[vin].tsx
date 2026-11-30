@@ -22,15 +22,15 @@ import { StatusChip } from '@/components/StatusChip';
 import { TextField } from '@/components/TextField';
 import { useAsync } from '@/hooks/useAsync';
 import {
-  fetchMockVehicle,
-  fetchMockVehicleManagers,
-  MockRejectedError,
-  MockRouteNotFoundError,
-  previewMockDispatch,
-  sendMockDispatch,
-} from '@/mocks/mockServer';
-import { useAuth } from '@/state/auth';
-import { useToast } from '@/state/toast';
+  ApiError,
+  fetchVehicle,
+  fetchVehicleManagers,
+  previewDispatch,
+  sendDispatch,
+  userMessage,
+} from '@/remote';
+import { useAuth } from '@/store/auth';
+import { useToast } from '@/store/toast';
 import { colors, radius, typography } from '@/theme';
 import type { DispatchPreview } from '@/types/dispatch';
 import type { LatLng, Vehicle } from '@/types/vehicle';
@@ -52,12 +52,13 @@ const MIN_DISPATCH_DISTANCE_M = 10;
  * 1. 지도를 움직여 가운데 핀으로 목적지를 고르고 '이 위치로 설정'
  * 2. 서버가 도로 위로 맞춘 목적지와 경로를 보여 주면, 이름·알림 받을 담당자를 정하고 '출발'
  *
- * 지금은 서버 연동 전이라 mocks/mockServer.ts의 previewMockDispatch·sendMockDispatch를 씁니다.
+ * 서버(Mock 서버)와 통신합니다 (api/dispatch.ts): 미리보기 POST /api/dispatch/preview, 출발 POST /api/dispatch.
+ * 서버 없이 화면만 볼 때는 app/.env.local에 EXPO_PUBLIC_USE_MOCK=1.
  */
 export default function DispatchScreen() {
   const { vin } = useLocalSearchParams<{ vin: string }>();
   const insets = useSafeAreaInsets();
-  const { data: vehicle, loading, error, reload } = useAsync(() => fetchMockVehicle(vin), [vin]);
+  const { data: vehicle, loading, error, reload } = useAsync(() => fetchVehicle(vin), [vin]);
 
   return (
     <View style={styles.screen}>
@@ -103,7 +104,7 @@ function DispatchContent({ vehicle }: { vehicle: Vehicle }) {
   const [sending, setSending] = useState(false);
 
   // 알림 받을 담당자 목록: 그 차량 담당자. 처음에는 로그인한 본인 (본인이 담당자가 아니면 첫 번째 사람)
-  const { data: managers } = useAsync(() => fetchMockVehicleManagers(vehicle.vin), [vehicle.vin]);
+  const { data: managers } = useAsync(() => fetchVehicleManagers(vehicle.vin), [vehicle.vin]);
   const defaultNotifyId =
     managers?.find((m) => m.userId === manager?.userId)?.userId ?? managers?.[0]?.userId ?? null;
   const notifyUserId = pickedNotifyId ?? defaultNotifyId;
@@ -127,12 +128,13 @@ function DispatchContent({ vehicle }: { vehicle: Vehicle }) {
   const requestPreview = async () => {
     setPreviewing(true);
     try {
-      const result = await previewMockDispatch(vehicle, center);
+      const result = await previewDispatch(vehicle, center);
       setPreview(result);
       mapRef.current?.animateToRegion(regionAround(result.path));
     } catch (e) {
-      if (e instanceof MockRouteNotFoundError) setRouteNotFound(true);
-      else showToast('요청을 보내지 못했어요. 다시 시도해 주세요');
+      // 서버 422: 도로망 밖이라 경로를 찾을 수 없음
+      if (e instanceof ApiError && e.kind === 'invalid') setRouteNotFound(true);
+      else showToast(userMessage(e));
     } finally {
       setPreviewing(false);
     }
@@ -150,13 +152,12 @@ function DispatchContent({ vehicle }: { vehicle: Vehicle }) {
     if (!preview || !notifyUserId) return;
     setSending(true);
     try {
-      await sendMockDispatch(vehicle, { target: preview.target, targetName, notifyUserId }, manager?.userId ?? '');
+      await sendDispatch(vehicle, { target: preview.target, targetName, notifyUserId }, manager?.userId ?? '');
       showToast('주행을 시작했어요', 'info');
       router.back();
     } catch (e) {
-      showToast(
-        e instanceof MockRejectedError ? '지금은 이 차량에 배차할 수 없어요' : '요청을 보내지 못했어요. 다시 시도해 주세요',
-      );
+      // 서버 409(전원 꺼짐·고장·작업 중 등)는 서버가 알려 준 이유를 그대로 보여 줍니다.
+      showToast(userMessage(e));
       setSending(false);
     }
   };
