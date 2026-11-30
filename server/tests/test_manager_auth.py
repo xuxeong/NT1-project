@@ -104,7 +104,7 @@ async def test_manager_virtual_account_login_vehicle_assignment_and_notification
         sim.resume("X3S1181")
         for _ in range(1000):
             sim.tick_one_second()
-            if sim.get_vehicle("X3S1181").task is None:
+            if sim.get_vehicle("X3S1181").task_status == 'completed':
                 break
 
         all_notifs = (

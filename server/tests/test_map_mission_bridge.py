@@ -104,11 +104,13 @@ async def test_map_dispatch_app_mission_lifecycle(monkeypatch):
         assert response.status_code == 200
         for _ in range(2000):
             sim.tick_one_second()
-            if sim.vehicles[vin].task is None:
+            if sim.vehicles[vin].task_status == 'completed':
                 break
-        assert sim.vehicles[vin].task is None
+        assert sim.vehicles[vin].task.phase == 'arrived'
         assert (await current())['missionStatus'] == 3
         assert await planning() == []
+        await post('vehicleCancel', query={'vin': vin}, status=409)
+        assert (await current())['missionStatus'] == 3
         assert sim.vehicles[vin].lat == response.json()['target']['lat']
         assert sim.vehicles[vin].lng == response.json()['target']['lng']
         assert sim.get_all_stops() == []

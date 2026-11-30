@@ -66,9 +66,9 @@ def test_arrival_at_mid_segment_and_next_dispatch(one_way_square):
     first = sim.start_dispatch_coordinate(v.id, 36.0, 127.0008)
     for _ in range(200):
         sim.tick_one_second()
-        if v.task is None:
+        if v.task_status == 'completed':
             break
-    assert v.task is None and v.speed_kmh == 0
+    assert v.task.phase == 'arrived' and v.speed_kmh == 0
     assert distance((v.lat, v.lng), list(first['target'].values())) < 0.01
     second = sim.start_dispatch_coordinate(v.id, 36.0, 127.0009)
     assert second['distance_m'] < 10  # Continue forward from the segment interior.

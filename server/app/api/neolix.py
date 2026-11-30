@@ -304,7 +304,8 @@ async def planning_route(body: VehicleRequest):
 async def cancel(vin: str):
     state = vehicle(vin)
     mission = resolve_mission(vin)
-    if state.speed_kmh != 0 or mission is None or state.task is not mission.task:
+    if (state.speed_kmh != 0 or mission is None or state.task is not mission.task
+            or mission.task.phase == TaskPhase.ARRIVED):
         raise MockError(409, "MOCK_STATE", "정차 상태의 작업만 취소할 수 있습니다.")
     simulator.stop(vin)
     return success(None)

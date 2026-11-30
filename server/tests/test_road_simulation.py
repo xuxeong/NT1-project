@@ -29,8 +29,9 @@ def test_point_motion_pause_and_arrival():
     sim.resume(v.id)
     for _ in range(1000):
         sim.tick_one_second()
-        if v.task is None:
+        if v.task_status == 'completed':
             break
     assert (v.lat, v.lng) == (plan['target']['lat'], plan['target']['lng'])
-    assert v.task is None and v.speed_kmh == 0
+    assert v.task.phase == 'arrived' and v.speed_kmh == 0
+    assert v.task.arrived_at_ms >= v.task.started_at_ms
 

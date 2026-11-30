@@ -17,6 +17,7 @@ async def get_vehicles(
 
     remaining_range_km은 배터리 기반 예상 거리이며 목적지까지의 거리가 아닙니다.
     sensors_available=false이면 센서 수치는 표시하지 않습니다.
+    완료된 task도 다음 배차까지 phase=arrived로 유지하며 시작·도착 시각(ms)을 제공합니다.
     """
     vehicles = simulator.get_all_vehicles()
     if user_id and user_id.strip():
@@ -72,6 +73,7 @@ async def reset_vehicles_state():
 async def get_vehicle(vehicle_id: str):
     """차량 ID·AOI·속도(km/h)·기어·배터리(%)·방위각(도)·예상 거리(km)와
     sensors, specifications 및 작업 상태를 동일한 차량 모델에서 제공합니다.
+    완료 후 task.started_at_ms와 arrived_at_ms는 다음 배차까지 보존됩니다.
     """
     v = simulator.get_vehicle(vehicle_id)
     if not v:

@@ -12,6 +12,7 @@ from app.api import vehicles_router, dispatch_router, routes_router, managers_ro
 from app.api.neolix import router as neolix_router
 from app.simulator.vehicle_sim import simulator
 from app.db.repository import db_logger
+from app.models.vehicle import TaskPhase
 
 TILE_CACHE_DIR = Path(__file__).resolve().parent.parent / ".tile_cache"
 OSM_TILE_HEADERS = {"User-Agent": "NT1-Neolix-Mock-Server/0.1 (Gachon-University-C-Track-Simulator)"}
@@ -95,7 +96,9 @@ async def health_check():
     return {
         "ok": True,
         "vehicles_count": len(vehicles),
-        "active_tasks": sum(1 for v in vehicles if v.task is not None),
+        "active_tasks": sum(
+            1 for v in vehicles if v.task and v.task.phase in (TaskPhase.DRIVING, TaskPhase.PAUSED)
+        ),
     }
 
 

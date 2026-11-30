@@ -1,5 +1,6 @@
 """Repository helper that safely persists vehicle states, missions, and events to PostgreSQL/SQLite."""
 import json
+from datetime import datetime, timezone
 from typing import List, Optional
 from sqlalchemy.orm import sessionmaker
 
@@ -47,6 +48,13 @@ DEFAULT_MANAGER_ACCOUNTS = [
         "assigned_vehicles_csv": "X3S1181,X3S1182",
     },
 ]
+
+
+def _timestamp_ms(value: datetime) -> int:
+    """SQLite에서 시간대가 생략된 저장 시각도 UTC로 해석합니다."""
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return int(round(value.timestamp() * 1000))
 
 
 class DatabaseLogger:
@@ -276,6 +284,10 @@ class DatabaseLogger:
                     target_name=target_name,
                     total_distance_m=round(distance_m, 1),
                     mission_status=1,
+                    created_at=(
+                        datetime.fromtimestamp(v.task.started_at_ms / 1000, timezone.utc)
+                        if v.task and v.task.task_id == task_id else utc_now()
+                    ),
                 )
                 db.add(mission)
                 db.add(
@@ -314,6 +326,8 @@ class DatabaseLogger:
                 if record is not None:
                     record.mission_status = mission_status
                     record.updated_at = utc_now()
+                    if mission_status == 3 and v.task and v.task.task_id == task_id and v.task.arrived_at_ms is not None:
+                        record.updated_at = datetime.fromtimestamp(v.task.arrived_at_ms / 1000, timezone.utc)
                 db.add(
                     VehicleEventRecord(
                         vehicle_id=v.id,
@@ -582,7 +596,7 @@ class DatabaseLogger:
                             total_distance_m=round(total_dist, 1),
                             remaining_distance_m=rem_dist,
                             progress_percent=progress,
-                            started_at_ms=int(last_mission.created_at.timestamp() * 1000)
+                            started_at_ms=_timestamp_ms(last_mission.created_at)
                             if last_mission.created_at
                             else (int(utc_now().timestamp() * 1000)),
                             paused=paused,
@@ -617,11 +631,14 @@ class DatabaseLogger:
                             target_lat=last_mission.target_lat,
                             target_lng=last_mission.target_lng,
                             phase=TaskPhase.ARRIVED,
+                            total_distance_m=last_mission.total_distance_m,
+                            started_at_ms=_timestamp_ms(last_mission.created_at) if last_mission.created_at else 0,
+                            arrived_at_ms=_timestamp_ms(last_mission.updated_at) if last_mission.updated_at else None,
                             remaining_distance_m=0.0,
                             progress_percent=100.0,
                             paused=False,
                         )
-                        v.task = None
+                        v.task = done_task
                         v.speed_kmh = 0.0
                         v.gear = Gear.P
                         v._last_task_status = TaskStatus.COMPLETED

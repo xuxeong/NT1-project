@@ -13,7 +13,7 @@ from app.db.models import MissionRecord, VehicleEventRecord, VehicleRecord
 from app.db.repository import DatabaseLogger
 from app.main import app
 from app.simulator.vehicle_sim import VehicleSimulator
-from app.models.vehicle import OperationStatus
+from app.models.vehicle import OperationStatus, TaskPhase
 
 
 @pytest.fixture
@@ -82,7 +82,7 @@ async def test_sqlalchemy_mission_and_event_persistence(isolated_db_logger, monk
         # 5. 주행 완료(도착)까지 시뮬레이션 틱 진행 -> DB mission_status=3 & ARRIVED 이벤트 확인
         for _ in range(1000):
             sim.tick_one_second()
-            if sim.vehicles[vin].task is None:
+            if sim.vehicles[vin].task_status == 'completed':
                 break
 
         missions_res = (await client.get(f"/api/vehicles/history/missions?vehicle_id={vin}")).json()
@@ -200,6 +200,81 @@ def test_history_survives_database_reconnection(tmp_path, monkeypatch):
         reopened_engine.dispose()
 
 
+@pytest.mark.asyncio
+async def test_completed_task_times_survive_queries_restart_and_next_dispatch(isolated_db_logger, monkeypatch):
+    import app.main as main_module
+    import app.simulator.vehicle_sim as sim_module
+
+    logger, sessions = isolated_db_logger
+    now_ms = [1796040000000]
+    monkeypatch.setattr(sim_module.time, 'time_ns', lambda: now_ms[0] * 1_000_000)
+    sim = VehicleSimulator()
+    for module in (vehicles_api, dispatch_api, main_module):
+        monkeypatch.setattr(module, 'simulator', sim)
+    v = sim.get_vehicle('X3S1181')
+    sim.start_dispatch_coordinate(v.id, 36.7297202, 127.4423425, target_name='완료 시각 시험')
+    original = v.task
+    now_ms[0] += 12000
+    for _ in range(1000):
+        sim.tick_one_second()
+        if v.task_status == 'completed':
+            break
+    assert v.task is original
+    assert (original.started_at_ms, original.arrived_at_ms) == (1796040000000, 1796040012000)
+    assert original.phase == TaskPhase.ARRIVED
+    assert original.progress_percent == 100 and original.remaining_distance_m == 0
+    assert v.dispatch_available and v.speed_kmh == 0
+
+    now_ms[0] += 30000
+    sim.tick_one_second()
+    sim.stop(v.id)
+    sim.control(v.id, False)
+    sim.control(v.id, True)
+    assert v.task is original and original.arrived_at_ms == 1796040012000
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url='http://test') as client:
+        detail = (await client.get(f'/api/vehicles/{v.id}')).json()
+        assert detail['task_status'] == 'completed'
+        assert detail['operation_state'] == 'available'
+        assert detail['task']['started_at_ms'] == 1796040000000
+        assert detail['task']['arrived_at_ms'] == 1796040012000
+        route = (await client.get(f'/api/dispatch/{v.id}/route')).json()
+        assert route['path'] == []
+        assert (await client.get('/api/health')).json()['active_tasks'] == 0
+        for action in ('pause', 'resume'):
+            assert (await client.post(f'/api/dispatch/{v.id}/{action}')).status_code == 409
+
+    with sessions() as db:
+        assert db.query(VehicleEventRecord).filter_by(event_type='ARRIVED').count() == 1
+        assert db.query(VehicleEventRecord).filter_by(event_type='CANCEL').count() == 0
+    restored = VehicleSimulator()
+    assert logger.restore_or_seed_simulator(restored)[v.id] == 'restored_completed'
+    completed = restored.get_vehicle(v.id)
+    assert completed.task.started_at_ms == original.started_at_ms
+    assert completed.task.arrived_at_ms == original.arrived_at_ms
+    assert completed.task.total_distance_m == original.total_distance_m
+    assert completed.dispatch_available
+    assert not restored.pause(v.id) and not restored.resume(v.id)
+
+    restored.start_dispatch_coordinate(v.id, 36.7279642, 127.4419241)
+    assert completed.task.task_id != original.task_id
+    assert completed.task.arrived_at_ms is None
+    assert completed.task.started_at_ms == now_ms[0]
+    assert restored.coordinate_missions[v.id]['path'][0] == {'lat': v.lat, 'lng': v.lng}
+    restored.stop(v.id)
+    assert completed.task is None and completed.task_status == 'cancelled'
+
+
+def test_stored_naive_timestamps_are_interpreted_as_utc():
+    from datetime import datetime, timezone
+    from app.db.repository import _timestamp_ms
+
+    stamp = datetime(2026, 11, 30, 12, 0, 0, 123000)
+    expected = int(round(stamp.replace(tzinfo=timezone.utc).timestamp() * 1000))
+    assert _timestamp_ms(stamp) == expected
+    assert _timestamp_ms(stamp.replace(tzinfo=timezone.utc)) == expected
+
+
 def test_simulator_restores_driving_and_paused_missions_across_restart(isolated_db_logger):
     """서버 재시작 시 DB에 저장된 마지막 위치·배터리와 주행 중/일시정지 배차 작업을 그대로 이어받는지 검증합니다."""
     from app.api import neolix as neolix_api
@@ -241,7 +316,7 @@ def test_simulator_restores_driving_and_paused_missions_across_restart(isolated_
     # 이어받은 1호차가 계속 주행하여 목적지에 정상 도착하는지 검증
     for _ in range(1000):
         sim2.tick_one_second()
-        if r1.task is None:
+        if r1.task_status == 'completed':
             break
     assert r1.task_status == "completed"
     assert (r1.lat, r1.lng) == (plan1["target"]["lat"], plan1["target"]["lng"])

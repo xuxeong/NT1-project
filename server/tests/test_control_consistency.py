@@ -114,7 +114,7 @@ def test_vehicle_status_lifecycle_and_serialization():
     assert sim.resume(v.id)
     for _ in range(1000):
         sim.tick_one_second()
-        if v.task is None:
+        if v.task_status == 'completed':
             break
     assert status() == ('available', 'completed', 'standby')
     assert not sim.pause(v.id) and not sim.resume(v.id)

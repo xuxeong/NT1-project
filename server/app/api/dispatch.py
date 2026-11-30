@@ -1,6 +1,7 @@
 from fastapi import APIRouter, HTTPException
 from app.models.dispatch import DispatchRequest, CommandResponse, CoordinatePreviewRequest
 from app.simulator.vehicle_sim import simulator
+from app.models.vehicle import TaskPhase
 
 router = APIRouter(prefix="/dispatch", tags=["Dispatch (배차 및 주행 제어)"])
 
@@ -14,7 +15,7 @@ async def get_dispatch_route(vehicle_id: str):
     mission = simulator.coordinate_missions.get(vehicle_id)
     task = vehicle.task
     path = []
-    if task and mission and mission["task"].task_id == task.task_id:
+    if task and task.phase != TaskPhase.ARRIVED and mission and mission["task"].task_id == task.task_id:
         path = mission["path"]
     return {"vehicle_id": vehicle_id, "task_id": task.task_id if task else None, "path": path}
 

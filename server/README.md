@@ -202,3 +202,14 @@ pytest
 대시보드는 차량의 현재 작업 ID를 기준으로 서버에서 확정 경로를 불러옵니다. 화면 새로고침이나 서버 재시작 후에도 복원된 주행·일시정지 작업의 보라색 경로와 목적지 마커를 표시합니다. 새 작업으로 바뀌면 경로를 갱신하며 취소·초기화 시 이전 경로를 지웁니다.
 
 `GET /api/dispatch/{id}/route`는 현재 작업의 `task_id`와 `path`를 반환합니다. 작업이 없으면 `task_id=null`, `path=[]`이며 없는 차량은 404입니다. 조회는 새 배차를 생성하지 않습니다.
+
+## 도착 후 작업 시각 조회
+
+`GET /api/vehicles`, `GET /api/vehicles/{id}` 및 차량 WebSocket 응답은 도착 후에도 완료 작업을 다음 배차까지 `task`에 보존합니다. `task_status="completed"`, `task.phase="arrived"`, 속도 0, 진행률 100%이며 운행 가능한 차량은 바로 다음 배차를 받을 수 있습니다. 최초 대기·취소 상태의 `task=null` 규칙은 유지합니다.
+
+- `task.started_at_ms`: 배차 시작 시각(Unix 밀리초)
+- `task.arrived_at_ms`: 실제 도착 시각(Unix 밀리초). 완료 전에는 `null`
+
+두 시각의 차이로 일시정지 시간을 포함한 작업 경과 시간을 계산할 수 있습니다. 완료 뒤 틱·정지·전원 OFF/ON으로 도착 시각을 다시 기록하지 않습니다. 새 배차에는 새 작업 ID와 시작 시각을 사용하고 도착 시각은 `null`로 시작합니다.
+
+시작·완료 시각은 기존 `mission_logs.created_at`·완료 상태의 `updated_at`에 맞춰 저장하며, 서버 재시작 시 UTC로 읽어 완료 작업과 함께 복원합니다. 새 DB 컬럼은 추가하지 않습니다. 도착 후 `/api/dispatch/{id}/route` 및 `getPlanningRoute`는 빈 경로를 반환하며 완료 작업의 일시정지·재개·취소는 거절합니다. 완료 작업은 `/api/health`의 활성 작업 수에 포함하지 않습니다.

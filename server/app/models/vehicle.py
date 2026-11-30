@@ -67,6 +67,9 @@ class VehicleTask(BaseModel):
         default_factory=lambda: time.time_ns() // 1_000_000,
         description="작업 시작 시각 (밀리초 단위 Unix 타임스탬프)",
     )
+    arrived_at_ms: Optional[int] = Field(
+        None, description="목적지 도착 시각(ms). 완료 전에는 null이며 다음 배차까지 보존합니다."
+    )
     paused: bool = False
     loops_done: int = 0
     loops_total: Optional[int] = None
@@ -151,7 +154,7 @@ class VehicleState(BaseModel):
     def sensors_available(self) -> bool:
         return self.power and self.online
 
-    @computed_field(description="작업 상태. 완료·취소는 다음 배차까지 유지하며 서버 재시작 시 초기화")
+    @computed_field(description="작업 상태. 완료·취소는 다음 배차까지 유지하며 DB에 저장된 마지막 상태를 재시작 시 복원")
     @property
     def task_status(self) -> TaskStatus:
         if self.task is None:

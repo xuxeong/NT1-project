@@ -280,7 +280,9 @@ class VehicleSimulator:
                 TaskStatus.COMPLETED if vehicle.task.phase == TaskPhase.ARRIVED
                 else TaskStatus.CANCELLED
             )
-        vehicle.task = None
+        # 완료 결과는 앱의 도착 정보 조회를 위해 다음 배차까지 보존합니다.
+        if vehicle.task is None or vehicle.task.phase != TaskPhase.ARRIVED:
+            vehicle.task = None
         vehicle.speed_kmh = 0.0
         vehicle.gear = Gear.P
         self._target_queues.pop(vehicle_id, None)
@@ -366,6 +368,8 @@ class VehicleSimulator:
                         v.task.target_stop_name = route.name
                         continue
                     v.task.phase = TaskPhase.ARRIVED
+                    v.task.arrived_at_ms = time.time_ns() // 1_000_000
+                    v._last_task_status = TaskStatus.COMPLETED
                     v.task.remaining_distance_m = 0.0
                     v.task.progress_percent = 100.0
                     v.speed_kmh, v.gear = 0.0, Gear.P
@@ -376,12 +380,12 @@ class VehicleSimulator:
                     queue.pop(0)
                 if not queue:
                     v.task.phase = TaskPhase.ARRIVED
+                    v.task.arrived_at_ms = time.time_ns() // 1_000_000
                     v.task.remaining_distance_m = 0.0
                     v.task.progress_percent = 100.0
                     v.speed_kmh, v.gear = 0.0, Gear.P
                     if v.task.kind == "point":
                         v._last_task_status = TaskStatus.COMPLETED
-                        v.task = None
                     break
                 target = self.stops[queue[0]]
                 v.task.target_stop_id, v.task.target_stop_name = target.id, target.name
