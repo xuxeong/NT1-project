@@ -11,9 +11,9 @@ import { SkeletonBlock, SkeletonGroup, VehicleCardSkeleton } from '@/components/
 import { VehicleCard } from '@/components/VehicleCard';
 import { useAsync } from '@/hooks/useAsync';
 import { useUserLocation } from '@/hooks/useUserLocation';
-import { fetchMockVehicles } from '@/mocks/mockServer';
-import { useAuth } from '@/state/auth';
-import { isFilterActive, matchesFilter, useVehicleFilter } from '@/state/vehicleFilter';
+import { fetchVehicles } from '@/remote';
+import { useAuth } from '@/store/auth';
+import { isFilterActive, matchesFilter, useVehicleFilter } from '@/store/vehicleFilter';
 import { colors, radius, typography } from '@/theme';
 import type { Vehicle } from '@/types/vehicle';
 import { waGwa } from '@/utils/korean';
@@ -21,7 +21,7 @@ import { waGwa } from '@/utils/korean';
 /**
  * 차량 목록
  * 왼쪽 위 지도 버튼으로 지도 보기(매뉴얼 3.2)와 목록 보기를 오갑니다.
- * 서버 연동 전까지는 임시 데이터를 조금 늦게 받아서 로딩·오류 화면도 확인합니다 (mocks/mockServer.ts).
+ * 서버(Mock 서버)에서 차량 목록을 받아 옵니다 (api/). 서버 없이 화면만 볼 때는 app/.env.local에 EXPO_PUBLIC_USE_MOCK=1.
  */
 /** 목록을 보는 동안 다시 불러오는 주기 */
 const LIST_REFRESH_MS = 3000;
@@ -39,12 +39,11 @@ export default function VehicleListScreen() {
 
   // 로그인한 담당자의 담당 차량만 보여 줍니다 (서버: GET /api/vehicles?user_id=...)
   const { manager } = useAuth();
-  const assignedIds = manager?.assignedVehicleIds;
-  const { data, loading, error, reload } = useAsync(() => fetchMockVehicles(assignedIds), [assignedIds]);
+  const managerId = manager?.userId;
+  const { data, loading, error, reload } = useAsync(() => fetchVehicles(managerId), [managerId]);
 
   // 목록을 보는 동안 3초마다 다시 불러와서 작업 중 → 이용 가능 같은 상태 변화와 지도 위치를 반영합니다.
   // 다른 화면에서 돌아올 때도 바로 다시 불러옵니다. (처음 열 때는 위 useAsync가 불러옴)
-  // TODO(한정혁): 연동 시 실시간 갱신(1초 조회 또는 /ws/telemetry)으로 바꿔 주세요.
   const focusedOnce = useRef(false);
   useFocusEffect(
     useCallback(() => {

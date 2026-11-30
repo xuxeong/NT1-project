@@ -24,7 +24,7 @@ type Props = {
 
 /**
  * 차량 도착 확인 창 (Figma: 차량 목록 · 도착 확인 창 / 차량 상세 화면 · 도착 확인 창).
- * 앱 어느 화면에서나 도착 알림이 오면 띄웁니다 (state/notifications.tsx).
+ * 앱 어느 화면에서나 도착 알림이 오면 띄웁니다 (store/notifications.tsx).
  */
 export function ArrivalDialog({ arrival, onVehicleScreen, onClose, onOpenVehicle }: Props) {
   return (

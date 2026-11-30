@@ -3,7 +3,8 @@
  * 임시 데이터를 조금 늦게 돌려줘서 로딩 화면이 보이게 하고,
  * MOCK_SCENARIO를 바꾸면 실패 상황도 만들 수 있습니다.
  *
- * TODO(한정혁): 통신 계층(src/api/)이 생기면 이 파일의 함수들을 실제 API 호출로 바꿔 주세요.
+ * 서버 연동 후에도 남겨 둔 이유: app/.env.local에 EXPO_PUBLIC_USE_MOCK=1 을 적으면 서버 없이 화면만 볼 수 있습니다.
+ * 화면은 이 파일을 직접 부르지 않고 src/remote.ts를 통해 부릅니다 (서버 연동 중에는 이 파일이 쓰이지 않습니다).
  */
 import { makeMockPreview, MOCK_ROUTES } from '@/mocks/dispatch';
 // 화면은 이 파일에서만 가져가도록 다시 내보냅니다 (경로를 찾을 수 없음 = 서버 422)

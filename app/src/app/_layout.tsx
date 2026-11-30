@@ -9,10 +9,10 @@ import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
 
-import { AuthProvider, useAuth } from '@/state/auth';
-import { NotificationsProvider } from '@/state/notifications';
-import { ToastProvider } from '@/state/toast';
-import { VehicleFilterProvider } from '@/state/vehicleFilter';
+import { AuthProvider, useAuth } from '@/store/auth';
+import { NotificationsProvider } from '@/store/notifications';
+import { ToastProvider } from '@/store/toast';
+import { VehicleFilterProvider } from '@/store/vehicleFilter';
 import { colors, fonts } from '@/theme';
 
 /** 아래 화면이 비쳐 보이는 바텀 시트형 화면 */

@@ -7,7 +7,7 @@ import { ErrorState } from '@/components/ErrorState';
 import { FilterChip } from '@/components/FilterChip';
 import { ChevronRightIcon, FlagLineIcon, RouteIcon, TabMessageIcon, WarningIcon } from '@/components/icons';
 import { SkeletonBlock, SkeletonGroup } from '@/components/Skeleton';
-import { useNotifications } from '@/state/notifications';
+import { useNotifications } from '@/store/notifications';
 import { colors, radius, typography } from '@/theme';
 import type { AppNotification } from '@/types/notification';
 import {
@@ -29,7 +29,7 @@ type FilterKey = (typeof FILTERS)[number]['key'];
  * 메시지 탭 (Figma: 메시지 탭 · 알림 목록 / 알림 없음).
  * 내가 받은 알림을 보여 줍니다: 내가 알림 받을 담당자인 운행의 출발·도착, 담당 차량의 고장 신고.
  * 둘째 줄에는 보낸 사람(운행시킨 사람 / 신고한 사람)의 이름·연락처가 나옵니다.
- * 알림은 state/notifications.tsx가 10초마다 조회하고, 이 탭을 보면 모두 읽음으로 바뀝니다.
+ * 알림은 store/notifications.tsx가 10초마다 조회하고, 이 탭을 보면 모두 읽음으로 바뀝니다.
  */
 export default function MessagesTab() {
   const insets = useSafeAreaInsets();

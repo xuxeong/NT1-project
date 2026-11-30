@@ -4,7 +4,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import type { SvgProps } from 'react-native-svg';
 
 import { TabAccountIcon, TabMessageIcon, TabVehicleIcon } from '@/components/icons';
-import { useNotifications } from '@/state/notifications';
+import { useNotifications } from '@/store/notifications';
 import { colors, typography } from '@/theme';
 
 /** 탭 이름(src/app/(tabs)/ 파일 이름) → 표시 글자와 아이콘 */
