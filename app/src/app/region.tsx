@@ -6,8 +6,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BackIcon, RadioOffIcon, RadioOnIcon, SearchIcon } from '@/components/icons';
 import { REGION_CITY, REGION_PROVINCE, REGION_PROVINCE_INITIAL } from '@/constants/region';
 import { MOCK_VEHICLES } from '@/mocks/vehicles';
-import { useToast } from '@/state/toast';
-import { useVehicleFilter } from '@/state/vehicleFilter';
+import { useToast } from '@/store/toast';
+import { useVehicleFilter } from '@/store/vehicleFilter';
 import { colors, radius, typography } from '@/theme';
 import { OutlineButton, PrimaryButton } from '@/ui';
 

@@ -4,7 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { StatusChip } from '@/components/StatusChip';
-import { useAuth } from '@/state/auth';
+import { useAuth } from '@/store/auth';
 import { colors, radius, typography } from '@/theme';
 
 /**

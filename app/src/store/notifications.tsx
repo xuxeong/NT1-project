@@ -4,9 +4,9 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { AppState } from 'react-native';
 
 import { ArrivalDialog, type ArrivalInfo } from '@/components/ArrivalDialog';
-import { fetchMockNotifications, fetchMockVehicle } from '@/mocks/mockServer';
-import { useAuth } from '@/state/auth';
-import { useToast } from '@/state/toast';
+import { fetchNotifications, fetchVehicle } from '@/remote';
+import { useAuth } from '@/store/auth';
+import { useToast } from '@/store/toast';
 import type { AppNotification } from '@/types/notification';
 import { notificationText } from '@/utils/notification';
 
@@ -40,7 +40,7 @@ const NotificationsContext = createContext<NotificationsContextValue | null>(nul
  * - 고장 신고(FAULT_REPORT): 경고 토스트
  * 내가 직접 한 일(내가 보낸 출발·고장 신고 알림)은 목록에만 남기고 토스트·탭 점은 생략합니다.
  *
- * TODO(한정혁): 연동 시 fetchMockNotifications를 GET /api/managers/notifications?user_id=... 로 바꿔 주세요.
+ * 서버: GET /api/managers/notifications?user_id=... (api/managers.ts).
  * 나중에 푸시 알림이나 웹소켓을 쓰게 되면 이 파일의 주기 조회만 바꾸면 됩니다.
  */
 export function NotificationsProvider({ children }: { children: ReactNode }) {
@@ -67,7 +67,7 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
     async () => {
       if (!userId) return;
       try {
-        const next = await fetchMockNotifications(userId);
+        const next = await fetchNotifications(userId);
         const known = knownIds.current;
         const fresh = known ? next.filter((n) => !known.has(n.id)) : [];
         knownIds.current = new Set(next.map((n) => n.id));
@@ -173,7 +173,7 @@ export function useNotifications() {
 
 /** 도착 알림 → 확인 창 내용. 차량 정보를 못 받으면 알림 시각만으로 채웁니다. */
 async function toArrivalInfo(n: AppNotification): Promise<ArrivalInfo> {
-  const vehicle = await fetchMockVehicle(n.vehicleId).catch(() => undefined);
+  const vehicle = await fetchVehicle(n.vehicleId).catch(() => undefined);
   const mission = vehicle?.mission;
   return {
     vehicleId: n.vehicleId,

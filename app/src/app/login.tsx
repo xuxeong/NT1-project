@@ -13,9 +13,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { CheckIcon, EyeIcon } from '@/components/icons';
 import { TextField, type TextFieldRef } from '@/components/TextField';
-import { MockAuthError, mockLogin } from '@/mocks/mockServer';
-import { useAuth } from '@/state/auth';
-import { useToast } from '@/state/toast';
+import { ApiError, login } from '@/remote';
+import { useAuth } from '@/store/auth';
+import { useToast } from '@/store/toast';
 import { colors, typography } from '@/theme';
 import { PrimaryButton } from '@/ui';
 
@@ -46,11 +46,11 @@ export default function LoginScreen() {
     setSubmitting(true);
     setError(null);
     try {
-      const manager = await mockLogin(userId, password);
+      const manager = await login(userId, password);
       await signIn(manager, remember);
     } catch (e) {
       setError(
-        e instanceof MockAuthError
+        e instanceof ApiError && e.kind === 'auth'
           ? '아이디 또는 비밀번호가 맞지 않아요'
           : '서버에 연결할 수 없어요. 네트워크 상태를 확인해 주세요',
       );
