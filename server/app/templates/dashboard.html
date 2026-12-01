@@ -157,6 +157,14 @@
       font-size: 12px; font-weight: 800; box-shadow: 0 2px 8px rgba(0,0,0,0.5);
     }
 
+    .fault-fields { display: grid; gap: 10px; margin-top: 10px; }
+    .fault-fields label { display: grid; gap: 5px; min-width: 0; font-size: 12px; }
+    .fault-fields [hidden] { display: none; }
+    .fault-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+    .fault-actions button { flex: 1 1 120px; min-width: 0; min-height: 34px; white-space: normal; }
+    .fault-history-row { display: grid; gap: 8px; padding: 8px 0; border-bottom: 1px solid #334155; overflow-wrap: anywhere; }
+    .fault-history-row button { justify-self: start; }
+
     /* 실시간 로그 */
     .log-box {
       background: #020617;
@@ -229,6 +237,53 @@
     </div>
 
     <div class="content">
+      <!-- 배차 및 주행 제어 버튼 -->
+      <div class="card">
+        <div class="card-title">C-Track 가상 배차 · 주행 제어</div>
+        <div class="btn-group">
+          <div class="metric-label">지도에서 차량을 클릭해 호차를 선택한 뒤, 중앙 핀으로 목적지를 선택하세요. 선택 차량은 노란 테두리로 표시됩니다.</div>
+          <div id="destinationInfo" class="metric-label" aria-live="polite" style="line-height:1.7;">목적지가 선택되지 않았습니다.</div>
+          <button class="btn-primary" id="pointDispatchBtn" disabled onclick="dispatchPoint()">
+            📍 호출하기
+          </button>
+          <button class="btn-secondary" onclick="clearDestination()">목적지 선택 해제</button>
+          <p class="metric-label" style="margin:0 0 6px;line-height:1.6;">지도 중앙 핀은 선택 기준이며, 실제 목적지는 가장 가까운 초록색 도로 위로 보정됩니다. 파란 선은 현재 차량부터 목적지까지의 미리보기입니다. 주행 중에는 목적지 선택이 숨겨집니다. 중단·완료 후 선택할 수 있으며, 일시정지 중 새 호출은 기존 작업을 비상 정지한 뒤 가능합니다.</p>
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+            <button class="btn-warning" id="pauseBtn" onclick="togglePause()">⏸ 일시정지</button>
+            <button class="btn-danger" onclick="stopVehicle()">🛑 비상 정지</button>
+          </div>
+        </div>
+      </div>
+
+
+      <div class="card">
+        <div class="card-title">장애 주입 및 분석</div>
+        <p style="font-size:12px;color:#94a3b8;margin-bottom:8px">통신: 앱 HTTP 전체 · GPS/센서: 현재 선택 차량</p>
+        <div class="fault-fields">
+          <label>장애 유형 <select id="faultKind" onchange="updateFaultFields()">
+            <option value="network_delay">네트워크 지연</option>
+            <option value="network_disconnect">통신 단절 (503)</option>
+            <option value="gps_error">GPS 위치 오차</option>
+            <option value="sensor_fault">센서 이상</option>
+          </select></label>
+          <label id="faultDelayField">지연(ms) <input id="faultDelay" type="number" min="1" max="30000" value="3000"></label>
+          <label id="faultGpsField" hidden>GPS 오차(m) <input id="faultGps" type="number" min="1" max="200" value="20" disabled></label>
+          <label id="faultSensorField" hidden>센서 <select id="faultSensor" disabled><option value="lidar">LiDAR</option><option value="radar">레이더</option><option value="camera">카메라</option><option value="imu">IMU</option></select></label>
+        </div>
+        <div class="fault-fields">
+          <label>장애 재현 방식
+            <select id="faultRecoveryMode"><option value="transient">일시 오류 · 재연결/초기화 가능</option><option value="persistent">지속 장애 · 복구 실패 재현</option></select>
+          </label>
+          <label>최대 복구 시도 횟수 <input id="faultMaxAttempts" type="number" min="1" max="5" value="3"></label>
+          <p style="font-size:12px;color:#94a3b8;line-height:1.6">장애를 감지하면 가상 통신·센서 복구를 시도합니다. 정상 상태를 연속 확인해야 완료됩니다. 실패 시 장애를 유지합니다.</p>
+        </div>
+        <div class="fault-actions">
+          <button type="button" class="btn-secondary btn-sm" id="injectFaultBtn" onclick="injectFault()">장애 발생</button>
+          <button type="button" class="btn-secondary btn-sm" onclick="refreshFaults()">이력 새로고침</button>
+        </div>
+        <p id="faultMessage" role="status" style="font-size:12px;margin-top:8px"></p>
+        <div id="faultHistory" style="font-size:12px;max-height:220px;overflow:auto;margin-top:8px"></div>
+      </div>
       <!-- 차량 상태 카드 -->
       <div class="card">
         <div class="card-title">
@@ -318,24 +373,6 @@
           </div>
           <div id="poiListContainer" class="chip-list">
             <span class="metric-label">등록된 POI가 없습니다. 중앙 핀 위치를 POI로 등록해 보세요.</span>
-          </div>
-        </div>
-      </div>
-
-      <!-- 배차 및 주행 제어 버튼 -->
-      <div class="card">
-        <div class="card-title">C-Track 가상 배차 · 주행 제어</div>
-        <div class="btn-group">
-          <div class="metric-label">지도에서 차량을 클릭해 호차를 선택한 뒤, 중앙 핀으로 목적지를 선택하세요. 선택 차량은 노란 테두리로 표시됩니다.</div>
-          <div id="destinationInfo" class="metric-label" aria-live="polite" style="line-height:1.7;">목적지가 선택되지 않았습니다.</div>
-          <button class="btn-primary" id="pointDispatchBtn" disabled onclick="dispatchPoint()">
-            📍 호출하기
-          </button>
-          <button class="btn-secondary" onclick="clearDestination()">목적지 선택 해제</button>
-          <p class="metric-label" style="margin:0 0 6px;line-height:1.6;">지도 중앙 핀은 선택 기준이며, 실제 목적지는 가장 가까운 초록색 도로 위로 보정됩니다. 파란 선은 현재 차량부터 목적지까지의 미리보기입니다. 주행 중에는 목적지 선택이 숨겨집니다. 중단·완료 후 선택할 수 있으며, 일시정지 중 새 호출은 기존 작업을 비상 정지한 뒤 가능합니다.</p>
-          <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
-            <button class="btn-warning" id="pauseBtn" onclick="togglePause()">⏸ 일시정지</button>
-            <button class="btn-danger" onclick="stopVehicle()">🛑 비상 정지</button>
           </div>
         </div>
       </div>
@@ -465,7 +502,7 @@
       }
       routeRequests.set(id, taskId);
       try {
-        const response = await fetch(`/api/dispatch/${encodeURIComponent(id)}/route`, {cache: 'no-store'});
+        const response = await controlFetch(`/api/dispatch/${encodeURIComponent(id)}/route`, {cache: 'no-store'});
         if (!response.ok) throw new Error('확정 경로 조회 실패');
         const data = await response.json();
         // 응답을 기다리는 동안 새 배차·취소·차량 전환이 발생할 수 있습니다.
@@ -534,7 +571,7 @@
     // 2. 도로망 및 AOI/POI 레이어 표시
     async function loadMapData() {
       try {
-        const roadData = await (await fetch('/api/roads')).json();
+        const roadData = await (await controlFetch('/api/roads')).json();
         const roadLayer = L.layerGroup().addTo(map);
         aoiLayerGroup = L.layerGroup().addTo(map);
         poiLayerGroup = L.layerGroup().addTo(map);
@@ -565,7 +602,7 @@
 
     async function loadAois() {
       try {
-        const res = await fetch('/api/aois', { cache: 'no-store' });
+        const res = await controlFetch('/api/aois', { cache: 'no-store' });
         if (!res.ok) return;
         aoiRegions = await res.json();
         renderAois();
@@ -713,7 +750,7 @@
         ? { name, color, polygon: drawnAoiPoints }
         : { name, color, center_lat: center.lat, center_lng: center.lng, radius_m: aoiRadiusM };
       try {
-        const res = await fetch('/api/aois', {
+        const res = await controlFetch('/api/aois', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload)
@@ -732,7 +769,7 @@
 
     async function deleteAoi(aoiId, aoiName) {
       try {
-        const res = await fetch(`/api/aois/${encodeURIComponent(aoiId)}`, { method: 'DELETE' });
+        const res = await controlFetch(`/api/aois/${encodeURIComponent(aoiId)}`, { method: 'DELETE' });
         if (res.ok) {
           addLog(`AOI 삭제 완료: ${aoiName} (${aoiId})`);
           await loadAois();
@@ -744,7 +781,7 @@
 
     async function loadPois() {
       try {
-        const res = await fetch('/api/stops', { cache: 'no-store' });
+        const res = await controlFetch('/api/stops', { cache: 'no-store' });
         if (!res.ok) return;
         poiStops = await res.json();
         renderPois();
@@ -799,7 +836,7 @@
       const name = (input.value || '').trim() || `C-Track POI 거점 #${poiStops.length + 1}`;
       const targetCoord = destinationPlan?.target || map.getCenter();
       try {
-        const res = await fetch('/api/stops', {
+        const res = await controlFetch('/api/stops', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -833,7 +870,7 @@
 
     async function deletePoi(stopId, stopName) {
       try {
-        const res = await fetch(`/api/stops/${encodeURIComponent(stopId)}`, { method: 'DELETE' });
+        const res = await controlFetch(`/api/stops/${encodeURIComponent(stopId)}`, { method: 'DELETE' });
         if (res.ok) {
           if (selectedPoiName === stopName) selectedPoiName = null;
           addLog(`POI 삭제 완료: ${stopName} (${stopId})`);
@@ -849,7 +886,7 @@
         return;
       }
       try {
-        const res = await fetch('/api/vehicles/reset', { method: 'POST' });
+        const res = await controlFetch('/api/vehicles/reset', { method: 'POST' });
         const data = await res.json();
         if (!res.ok) throw new Error(data.detail || '초기화 실패');
         confirmedRoutes.clear();
@@ -858,7 +895,7 @@
         showConfirmedRoute();
         hideDestinationSelection();
         await Promise.all([loadAois(), loadPois()]);
-        const vehiclesRes = await fetch('/api/vehicles');
+        const vehiclesRes = await controlFetch('/api/vehicles');
         if (vehiclesRes.ok) updateFleet(await vehiclesRes.json());
         queueDestinationPreview(true);
         addLog('🔄 차량 위치·배터리·작업 및 AOI/POI가 초기 상태로 리셋되었습니다.');
@@ -1054,7 +1091,7 @@
       const controller = new AbortController();
       previewController = controller;
       try {
-        const res = await fetch('/api/dispatch/preview', {
+        const res = await controlFetch('/api/dispatch/preview', {
           method: 'POST', headers: {'Content-Type': 'application/json'}, signal: controller.signal,
           body: JSON.stringify({vehicle_id: selectedVehicleId, target_lat: latlng.lat, target_lng: latlng.lng})
         });
@@ -1098,7 +1135,7 @@
       dispatchPending = true;
       updateDispatchAvailability();
       try {
-        const res = await fetch('/api/dispatch', {
+        const res = await controlFetch('/api/dispatch', {
           method: 'POST', headers: {'Content-Type': 'application/json'},
           body: JSON.stringify({vehicle_id: selectedVehicleId, kind: 'point',
             target_name: selectedPoiName,
@@ -1130,25 +1167,152 @@
     async function togglePause() {
       if (!currentVehicle || dispatchPending) return;
       const endpoint = isPaused ? 'resume' : 'pause';
-      const res = await fetch(`/api/dispatch/${selectedVehicleId}/${endpoint}`, { method: 'POST' });
+      const res = await controlFetch(`/api/dispatch/${selectedVehicleId}/${endpoint}`, { method: 'POST' });
       const data = await res.json();
       if (res.ok) addLog(data.message);
     }
 
     async function stopVehicle() {
       if (!currentVehicle || dispatchPending) return;
-      const res = await fetch(`/api/dispatch/${selectedVehicleId}/stop`, { method: 'POST' });
+      const res = await controlFetch(`/api/dispatch/${selectedVehicleId}/stop`, { method: 'POST' });
       const data = await res.json();
       if (res.ok) addLog(`비상 정지: ${data.message}`);
     }
 
+
+    // 관제 HTTP는 장애 주입에서 제외해 해제·상태 확인 경로를 유지합니다.
+    function controlFetch(url, options = {}) {
+      const headers = new Headers(options.headers);
+      headers.set('X-NT1-Control', '1');
+      return window.fetch(url, {...options, headers});
+    }
+    let faultsLoading = false;
+    async function refreshFaults() {
+      if (faultsLoading) return;
+      faultsLoading = true;
+      try {
+        const response = await controlFetch('/api/faults');
+        if (!response.ok) throw new Error('장애 이력 조회 실패');
+        const data = await response.json();
+        const host = document.getElementById('faultHistory');
+        host.replaceChildren();
+        const names = {network_delay:'통신 지연',network_disconnect:'통신 단절',gps_error:'GPS 오차',sensor_fault:'센서 이상'};
+        for (const item of data.history) {
+          const row = document.createElement('div');
+          row.className = 'fault-history-row';
+          const text = document.createElement('span');
+          const started = new Date(item.started_at_ms).toLocaleString();
+          const recovered = item.recovered_at_ms ? new Date(item.recovered_at_ms).toLocaleString() : '진행 중';
+          text.textContent = (names[item.kind] || item.kind) + ' · ' + (item.vehicle_id || '앱 HTTP 전체') + '\n' +
+            started + ' → ' + recovered + '\n' +
+            (item.duration_ms / 1000).toFixed(1) + '초 · 영향 요청 ' + item.affected_requests + '건' +
+            (item.recovery_reason === 'server_restart' ? ' · 서버 재시작으로 종료' : item.recovery_reason === 'automatic_verified' ? ' · 자동 복구 검증 완료' : item.recovery_reason === 'no_fault_detected' ? ' · 정상 임계값 내 상태 확인' : item.recovery_reason === 'automatic' ? ' · 이전 시간 기반 해제' : item.recovery_reason === 'manual' ? ' · 수동 해제' : ' · 자동 복구 검사 대상');
+          text.style.whiteSpace = 'pre-line';
+          row.append(text);
+          if (item.status === 'active') {
+            const button = document.createElement('button');
+            button.className = 'btn-secondary btn-sm';
+            button.textContent = '장애 해제';
+            button.onclick = async () => {
+              button.disabled = true;
+              try {
+                const result = await controlFetch('/api/faults/' + encodeURIComponent(item.id) + '/recover', {method:'POST'});
+                if (!result.ok) throw new Error('장애 해제 실패');
+                document.getElementById('faultMessage').textContent = '장애 해제 완료. 주행 재개는 차량 상태 확인 후 별도로 요청하세요.';
+                await refreshFaults();
+              } catch(error) {document.getElementById('faultMessage').textContent = error.message;}
+              finally {button.disabled = false;}
+            };
+            row.append(button);
+          }
+          if (item.status === 'active') {
+            const retryButton = document.createElement('button');
+            retryButton.className = 'btn-secondary btn-sm';
+            retryButton.textContent = '복구 재시도';
+            retryButton.onclick = async () => {
+              retryButton.disabled = true;
+              try {
+                const response = await controlFetch('/api/faults/' + encodeURIComponent(item.id) + '/retry', {method:'POST'});
+                const result = await response.json();
+                if (!response.ok) throw new Error(result.detail || '재시도 요청 실패');
+                document.getElementById('faultMessage').textContent = result.message;
+                await refreshFaults();
+              } catch(error) {document.getElementById('faultMessage').textContent = error.message;}
+              finally {retryButton.disabled = false;}
+            };
+            row.append(retryButton);
+          }
+          const verifyButton = document.createElement('button');
+          verifyButton.className = 'btn-secondary btn-sm';
+          verifyButton.textContent = '복구 확인';
+          verifyButton.onclick = async () => {
+            verifyButton.disabled = true;
+            try {
+              const response = await controlFetch('/api/faults/' + encodeURIComponent(item.id) + '/verify', {method:'POST'});
+              if (!response.ok) throw new Error('복구 확인 실패');
+              const check = await response.json();
+              document.getElementById('faultMessage').textContent = check.recovered ? '서버 복구 확인 완료' : '복구 미완료 · 아래 확인 결과를 확인하세요.';
+              await refreshFaults();
+            } catch (error) {document.getElementById('faultMessage').textContent = error.message;}
+            finally {verifyButton.disabled = false;}
+          };
+          row.append(verifyButton);
+          if (item.last_check) {
+            const report = document.createElement('div');
+            report.style.cssText = 'white-space:pre-line;line-height:1.6;color:#cbd5e1';
+            const check = item.last_check;
+            report.textContent = (check.recovered ? '✓ 서버 복구 확인' : check.phase === 'needs_inspection' ? '✕ 복구 실패 · 점검 필요' : check.phase === 'retrying' ? '↻ 복구 재시도 중' : '✕ 복구 미완료') + ' · ' + new Date(check.checked_at_ms).toLocaleString() + '\n' +
+              '복구 방식: ' + check.method + '\n' + check.steps.map(step => (step.passed ? '✓ ' : '✕ ') + step.step + ': ' + step.detail).join('\n');
+            row.append(report);
+          }
+          host.append(row);
+        }
+        if (!data.history.length) host.textContent = '장애 이력이 없습니다.';
+      } catch(error) {document.getElementById('faultMessage').textContent = error.message;}
+      finally {faultsLoading = false;}
+    }
+    function updateFaultFields() {
+      const kind = document.getElementById('faultKind').value;
+      for (const [type, fieldId, inputId] of [
+        ['network_delay', 'faultDelayField', 'faultDelay'],
+        ['gps_error', 'faultGpsField', 'faultGps'],
+        ['sensor_fault', 'faultSensorField', 'faultSensor']
+      ]) {
+        const visible = kind === type;
+        document.getElementById(fieldId).hidden = !visible;
+        document.getElementById(inputId).disabled = !visible;
+      }
+    }
+
+    async function injectFault() {
+      const button = document.getElementById('injectFaultBtn');
+      button.disabled = true;
+      try {
+        const kind = document.getElementById('faultKind').value;
+        const payload = {kind, recovery_mode:document.getElementById('faultRecoveryMode').value, max_attempts:Number(document.getElementById('faultMaxAttempts').value)};
+        if (kind === 'network_delay') payload.delay_ms = Number(document.getElementById('faultDelay').value);
+        if (kind === 'gps_error') payload.gps_offset_m = Number(document.getElementById('faultGps').value);
+        if (kind === 'sensor_fault') payload.sensor = document.getElementById('faultSensor').value;
+        if (!kind.startsWith('network_')) payload.vehicle_id = selectedVehicleId;
+        const response = await controlFetch('/api/faults', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+        const result = await response.json();
+        if (!response.ok) throw new Error(typeof result.detail === 'string' ? result.detail : '입력값을 확인하세요.');
+        document.getElementById('faultMessage').textContent = '장애 감지와 자동 복구 검사를 시작했습니다. 이력에서 시도 과정과 결과를 확인하세요.';
+        await refreshFaults();
+      } catch(error) {document.getElementById('faultMessage').textContent = error.message;}
+      finally {button.disabled = false;}
+    }
+
     // 실행 시작
     window.onload = async () => {
+      updateFaultFields();
+      refreshFaults();
+      setInterval(refreshFaults, 3000);
       initMap();
       await loadMapData();
       connectTelemetryWS();
       try {
-        const response = await fetch('/api/vehicles');
+        const response = await controlFetch('/api/vehicles');
         if (!response.ok) throw new Error('차량 목록 조회 실패');
         // 실시간 수신이 먼저 도착했다면 초기 HTTP 응답으로 덮어쓰지 않습니다.
         const vehicles = await response.json();
