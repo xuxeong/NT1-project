@@ -182,7 +182,7 @@ def status_fields(state: VehicleState):
     return {
         "vin": state.id, "vinId": state.name, "driveMode": int(state.power),
         "gear": state.gear, "speed": state.speed_kmh,
-        "position": {"lon": state.lng, "lat": state.lat},
+        "position": {"lon": state.lng, "lat": state.reported_lat},
         "realBattery": round(state.battery), "mile": state.remaining_range_km,
         "occurTimestamp": time.time_ns() // 1_000_000, "powerState": state.online,
     }

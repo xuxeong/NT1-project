@@ -1,7 +1,7 @@
 from enum import Enum
 import time
 from typing import Optional
-from pydantic import BaseModel, Field, PrivateAttr, computed_field
+from pydantic import BaseModel, Field, PrivateAttr, computed_field, model_serializer
 
 
 class ServiceType(str, Enum):
@@ -144,6 +144,24 @@ class VehicleState(BaseModel):
     location_name: str = "출발 대기소"
     _last_task_status: TaskStatus = PrivateAttr(default=TaskStatus.IDLE)
 
+    _injected_gps_m: float = PrivateAttr(default=0.0)
+    _injected_sensor: Optional[str] = PrivateAttr(default=None)
+
+    @property
+    def reported_lat(self) -> float:
+        return self.lat + self._injected_gps_m / 111320.0
+
+    @model_serializer(mode="wrap")
+    def serialize_reported_state(self, handler):
+        data = handler(self)
+        data["lat"] = self.reported_lat
+        if self._injected_gps_m:
+            data["sensors"]["accuracy_m"] = self._injected_gps_m
+            data["sensors"]["gnss_fix"] = "DEGRADED"
+        if self._injected_sensor:
+            data["sensors"][self._injected_sensor + "_ok"] = False
+        return data
+
     @computed_field(description="배터리 기준 예상 주행 가능 거리(km). 만충 주행거리 × 배터리/100, 소수 첫째 자리")
     @property
     def remaining_range_km(self) -> float:
@@ -195,7 +213,7 @@ class VehicleState(BaseModel):
     @property
     def has_fault(self) -> bool:
         sensors = self.sensors
-        return self.fault_status == 1 or not (
+        return self.fault_status == 1 or self._injected_sensor is not None or not (
             sensors.lidar_ok and sensors.radar_ok and sensors.camera_ok and sensors.imu_ok
         )
 

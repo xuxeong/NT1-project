@@ -65,6 +65,9 @@ async def get_event_history(
 @router.post("/reset", summary="시뮬레이터 및 DB 차량·작업 상태 초기화")
 async def reset_vehicles_state():
     """모든 가상 차량의 위치·배터리·고장 상태와 DB 배차 이력을 초기 출발 상태로 리셋합니다."""
+    from app.api.faults import active
+    if active:
+        raise HTTPException(409, detail="장애 주입을 모두 해제한 후 초기화하세요.")
     db_logger.reset_all_state(simulator)
     return {"ok": True, "message": "가상 차량 및 DB 작업 이력이 초기 상태로 리셋되었습니다."}
 
