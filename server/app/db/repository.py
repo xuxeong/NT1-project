@@ -143,22 +143,93 @@ class DatabaseLogger:
             db.refresh(record)
             return self._manager_to_dict(record)
 
+    @staticmethod
+    def _to_utc_iso(dt: Optional[datetime]) -> Optional[str]:
+        if dt is None:
+            return None
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        else:
+            dt = dt.astimezone(timezone.utc)
+        return dt.isoformat().replace("+00:00", "Z")
+
+    @classmethod
+    def _notification_to_dict(cls, r: ManagerNotificationRecord) -> dict:
+        sender = (
+            {
+                "user_id": r.sender_user_id,
+                "name": r.sender_name or "",
+                "phone": r.sender_phone or "",
+            }
+            if r.sender_user_id
+            else None
+        )
+        return {
+            "id": r.id,
+            "user_id": r.user_id,
+            "manager_name": r.manager_name,
+            "contact_phone": r.contact_phone,
+            "vehicle_id": r.vehicle_id,
+            "trigger_type": r.trigger_type,
+            "sender": sender,
+            "message": r.message,
+            "created_at": cls._to_utc_iso(r.created_at),
+        }
+
     def notify_vehicle_managers(
-        self, v: VehicleState, trigger_type: str, reason_detail: str
+        self,
+        v: VehicleState,
+        trigger_type: str,
+        reason_detail: str,
+        target_user_id: Optional[str] = None,
+        sender_user_id: Optional[str] = None,
     ) -> List[dict]:
-        """차량 도착(ARRIVED) 또는 고장/문제(FAULT_REPORT) 발생 시 해당 차량 담당자 연락처로 알림을 발송·기록합니다."""
+        """차량 출발(DEPARTED)·도착(ARRIVED)·고장(FAULT_REPORT) 발생 시 담당자 연락처로 알림을 발송·기록합니다.
+
+        - target_user_id가 지정되고 DB에 존재하는 계정이면 해당 담당자 1명에게만 발송합니다.
+        - target_user_id가 생략되었거나 없는 ID이면 해당 차량에 할당된 담당자 전원에게 발송합니다.
+        """
         self.ensure_initialized()
         sent: List[dict] = []
         try:
             with self.session_factory() as db:
-                managers = db.query(ManagerAccountRecord).order_by(ManagerAccountRecord.user_id).all()
-                for mgr in managers:
-                    assigned_vins = {
-                        vin.strip() for vin in (mgr.assigned_vehicles_csv or "").split(",") if vin.strip()
-                    }
-                    if v.id not in assigned_vins:
-                        continue
-                    prefix = "[도착 알림]" if trigger_type == "ARRIVED" else "[차량 이상 긴급 알림]"
+                sender_mgr = None
+                clean_sender = (sender_user_id or "").strip()
+                if clean_sender:
+                    sender_mgr = (
+                        db.query(ManagerAccountRecord)
+                        .filter(ManagerAccountRecord.user_id == clean_sender)
+                        .first()
+                    )
+
+                recipients: List[ManagerAccountRecord] = []
+                clean_target = (target_user_id or "").strip()
+                if clean_target:
+                    target_mgr = (
+                        db.query(ManagerAccountRecord)
+                        .filter(ManagerAccountRecord.user_id == clean_target)
+                        .first()
+                    )
+                    if target_mgr is not None:
+                        recipients = [target_mgr]
+
+                if not recipients:
+                    managers = db.query(ManagerAccountRecord).order_by(ManagerAccountRecord.user_id).all()
+                    for mgr in managers:
+                        assigned_vins = {
+                            vin.strip() for vin in (mgr.assigned_vehicles_csv or "").split(",") if vin.strip()
+                        }
+                        if v.id in assigned_vins:
+                            recipients.append(mgr)
+
+                prefix = (
+                    "[출발 알림]"
+                    if trigger_type == "DEPARTED"
+                    else "[도착 알림]"
+                    if trigger_type == "ARRIVED"
+                    else "[차량 이상 긴급 알림]"
+                )
+                for mgr in recipients:
                     msg = f"{prefix} {mgr.name}({mgr.phone})님, 담당 차량 {v.name}({v.id}): {reason_detail}"
                     notif = ManagerNotificationRecord(
                         user_id=mgr.user_id,
@@ -166,22 +237,14 @@ class DatabaseLogger:
                         contact_phone=mgr.phone,
                         vehicle_id=v.id,
                         trigger_type=trigger_type,
+                        sender_user_id=sender_mgr.user_id if sender_mgr else None,
+                        sender_name=sender_mgr.name if sender_mgr else None,
+                        sender_phone=sender_mgr.phone if sender_mgr else None,
                         message=msg,
                     )
                     db.add(notif)
                     db.flush()
-                    sent.append(
-                        {
-                            "id": notif.id,
-                            "user_id": notif.user_id,
-                            "manager_name": notif.manager_name,
-                            "contact_phone": notif.contact_phone,
-                            "vehicle_id": notif.vehicle_id,
-                            "trigger_type": notif.trigger_type,
-                            "message": notif.message,
-                            "created_at": notif.created_at.isoformat() if notif.created_at else None,
-                        }
-                    )
+                    sent.append(self._notification_to_dict(notif))
                 db.commit()
         except Exception as exc:
             print(f"[DB Warning] notify_vehicle_managers 실패: {exc}")
@@ -202,19 +265,7 @@ class DatabaseLogger:
             if vehicle_id:
                 q = q.filter(ManagerNotificationRecord.vehicle_id == vehicle_id)
             rows = q.order_by(ManagerNotificationRecord.id.desc()).limit(limit).all()
-            return [
-                {
-                    "id": r.id,
-                    "user_id": r.user_id,
-                    "manager_name": r.manager_name,
-                    "contact_phone": r.contact_phone,
-                    "vehicle_id": r.vehicle_id,
-                    "trigger_type": r.trigger_type,
-                    "message": r.message,
-                    "created_at": r.created_at.isoformat() if r.created_at else None,
-                }
-                for r in rows
-            ]
+            return [self._notification_to_dict(r) for r in rows]
 
     def sync_vehicle(self, v: VehicleState) -> None:
         """차량 최신 상태를 vehicles 테이블에 Upsert합니다."""
@@ -268,6 +319,8 @@ class DatabaseLogger:
         target_lng: float,
         target_name: str,
         distance_m: float,
+        notify_user_id: Optional[str] = None,
+        dispatcher_user_id: Optional[str] = None,
     ) -> None:
         """새 배차 작업 시작 시 mission_logs 및 vehicle_event_logs에 기록합니다."""
         self.ensure_initialized()
@@ -284,6 +337,8 @@ class DatabaseLogger:
                     target_name=target_name,
                     total_distance_m=round(distance_m, 1),
                     mission_status=1,
+                    notify_user_id=notify_user_id,
+                    dispatcher_user_id=dispatcher_user_id,
                     created_at=(
                         datetime.fromtimestamp(v.task.started_at_ms / 1000, timezone.utc)
                         if v.task and v.task.task_id == task_id else utc_now()
@@ -599,6 +654,8 @@ class DatabaseLogger:
                             started_at_ms=_timestamp_ms(last_mission.created_at)
                             if last_mission.created_at
                             else (int(utc_now().timestamp() * 1000)),
+                            notify_user_id=getattr(last_mission, "notify_user_id", None),
+                            dispatcher_user_id=getattr(last_mission, "dispatcher_user_id", None),
                             paused=paused,
                         )
                         v.task = restored_task
@@ -842,6 +899,15 @@ def attach_simulator_hooks(sim_cls) -> None:
                 plan["target"]["lng"],
                 v.task.target_stop_name,
                 plan["distance_m"],
+                notify_user_id=v.task.notify_user_id,
+                dispatcher_user_id=v.task.dispatcher_user_id,
+            )
+            db_logger.notify_vehicle_managers(
+                v,
+                "DEPARTED",
+                f"목적지 '{v.task.target_stop_name}'(으)로 운행 시작 · 거리 {plan['distance_m']:.0f}m",
+                target_user_id=v.task.notify_user_id,
+                sender_user_id=v.task.dispatcher_user_id,
             )
         return plan
 
@@ -889,11 +955,13 @@ def attach_simulator_hooks(sim_cls) -> None:
                 db_logger.log_event(v, "POWER_CHANGE", f"전원 상태 변경: {'ON' if power else 'OFF'}", task_id=task_id)
         return ok
 
-    def report_fault(self, vehicle_id: str, fault_status: int, reason=None) -> bool:
+    def report_fault(
+        self, vehicle_id: str, fault_status: int, reason=None, reporter_user_id=None
+    ) -> bool:
         v = self.vehicles.get(vehicle_id)
         was_driving = bool(v and v.task and v.task.phase == TaskPhase.DRIVING)
         task_id = v.task.task_id if v and v.task and v.task.phase != TaskPhase.ARRIVED else None
-        ok = orig_report_fault(self, vehicle_id, fault_status, reason)
+        ok = orig_report_fault(self, vehicle_id, fault_status, reason, reporter_user_id=reporter_user_id)
         if ok:
             v = self.vehicles.get(vehicle_id)
             if v:
@@ -910,25 +978,37 @@ def attach_simulator_hooks(sim_cls) -> None:
                 db_logger.log_event(v, event_type, detail, task_id=task_id)
                 if v.fault_status == 1:
                     db_logger.notify_vehicle_managers(
-                        v, "FAULT_REPORT", f"고장/이상 신고 접수 ({reason or '사유 미기재'}) · 위치 ({v.lat:.6f}, {v.lng:.6f})"
+                        v,
+                        "FAULT_REPORT",
+                        f"고장/이상 신고 접수 ({reason or '사유 미기재'}) · 위치 ({v.lat:.6f}, {v.lng:.6f})",
+                        sender_user_id=reporter_user_id,
                     )
         return ok
 
     def tick_one_second(self):
         active_tasks = {
-            v_id: (v.task.task_id, v.task.target_stop_name)
+            v_id: (
+                v.task.task_id,
+                v.task.target_stop_name,
+                v.task.notify_user_id,
+                v.task.dispatcher_user_id,
+            )
             for v_id, v in self.vehicles.items()
             if v.task is not None and v.task.phase.value == "driving"
         }
         orig_tick(self)
-        for v_id, (prev_task_id, prev_target_name) in active_tasks.items():
+        for v_id, (prev_task_id, prev_target_name, prev_notify_user_id, prev_dispatcher_user_id) in active_tasks.items():
             v = self.vehicles.get(v_id)
             if v and (v.task is None or v.task.phase.value == "arrived"):
                 db_logger.update_mission_status(
                     v, prev_task_id, 3, "ARRIVED", f"목적지 도착 완료 ({v.lat:.6f}, {v.lng:.6f})"
                 )
                 db_logger.notify_vehicle_managers(
-                    v, "ARRIVED", f"목적지 '{prev_target_name}' 도착 완료 · 위치 ({v.lat:.6f}, {v.lng:.6f})"
+                    v,
+                    "ARRIVED",
+                    f"목적지 '{prev_target_name}' 도착 완료 · 위치 ({v.lat:.6f}, {v.lng:.6f})",
+                    target_user_id=prev_notify_user_id,
+                    sender_user_id=prev_dispatcher_user_id,
                 )
             elif v and v.task and v.task.task_id == prev_task_id and v.task.phase == TaskPhase.PAUSED:
                 db_logger.update_mission_status(

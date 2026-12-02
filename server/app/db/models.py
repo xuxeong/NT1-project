@@ -48,6 +48,12 @@ class MissionRecord(Base):
     mission_status: Mapped[int] = mapped_column(
         Integer, default=1, comment="1: 주행 중, 2: 일시정지, 3: 도착 완료, 4: 작업 취소"
     )
+    notify_user_id: Mapped[str | None] = mapped_column(
+        String(64), nullable=True, comment="출발·도착 알림을 받을 담당자 계정 ID (생략 시 차량 담당자 전원)"
+    )
+    dispatcher_user_id: Mapped[str | None] = mapped_column(
+        String(64), nullable=True, comment="배차를 실행한 담당자 계정 ID (알림 보낸 사람)"
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
 
@@ -89,7 +95,7 @@ class ManagerAccountRecord(Base):
 
 
 class ManagerNotificationRecord(Base):
-    """차량 도착(ARRIVED) 및 고장/이상(FAULT_REPORT) 발생 시 담당자 연락처 알림 발송 이력 (manager_notifications)"""
+    """차량 출발(DEPARTED)·도착(ARRIVED) 및 고장/이상(FAULT_REPORT) 발생 시 담당자 연락처 알림 발송 이력 (manager_notifications)"""
     __tablename__ = "manager_notifications"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -98,8 +104,11 @@ class ManagerNotificationRecord(Base):
     contact_phone: Mapped[str] = mapped_column(String(40), nullable=False, comment="알림 발송 연락처")
     vehicle_id: Mapped[str] = mapped_column(String(32), index=True, nullable=False, comment="대상 차량 VIN")
     trigger_type: Mapped[str] = mapped_column(
-        String(40), index=True, nullable=False, comment="ARRIVED(도착 알림) 또는 FAULT_REPORT(차량 이상 알림)"
+        String(40), index=True, nullable=False, comment="DEPARTED(출발), ARRIVED(도착), FAULT_REPORT(차량 이상)"
     )
+    sender_user_id: Mapped[str | None] = mapped_column(String(64), nullable=True, comment="보낸 사람 계정 ID")
+    sender_name: Mapped[str | None] = mapped_column(String(100), nullable=True, comment="보낸 사람 이름")
+    sender_phone: Mapped[str | None] = mapped_column(String(40), nullable=True, comment="보낸 사람 연락처")
     message: Mapped[str] = mapped_column(Text, nullable=False, comment="발송된 알림 메시지 본문")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
 
