@@ -20,6 +20,7 @@ const SLV = '/openapi-server/slvapi';
 
 /** 작업별로 한 번만 가져오면 되는 이름·ID 캐시 (작업이 바뀌면 task_id가 달라집니다) */
 const missionNames = new Map<string, MissionNames>();
+export function clearMissionCache() {missionNames.clear();}
 
 interface CurrentMissionData {
   missionSubId: number;

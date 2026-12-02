@@ -24,7 +24,7 @@ type NotificationsContextValue = {
   /** 메시지 탭을 마지막으로 본 뒤에 다른 사람이 보낸 알림 수 (탭 점) */
   unreadCount: number;
   /** 지금 바로 다시 조회합니다 */
-  refresh: () => Promise<void>;
+  refresh: () => Promise<boolean>;
   /** 지금까지 온 알림을 모두 읽음으로 표시합니다 (메시지 탭을 볼 때) */
   markAllSeen: () => void;
 };
@@ -61,13 +61,18 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
     pathnameRef.current = pathname;
   }, [pathname]);
 
+  const refreshVersion = useRef(0);
   const userId = manager?.userId;
+  const currentUser = useRef(userId);
+  currentUser.current = userId;
 
   const refresh = useCallback(
     async () => {
-      if (!userId) return;
+      if (!userId) return false;
+      const version = ++refreshVersion.current;
       try {
         const next = await fetchNotifications(userId);
+        if (currentUser.current !== userId || version !== refreshVersion.current) return false;
         const known = knownIds.current;
         const fresh = known ? next.filter((n) => !known.has(n.id)) : [];
         knownIds.current = new Set(next.map((n) => n.id));
@@ -79,6 +84,7 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
         const arrived = fresh.filter((n) => n.type === 'arrived').reverse(); // 먼저 도착한 차량부터
         if (arrived.length > 0) {
           const infos = await Promise.all(arrived.map(toArrivalInfo));
+          if (currentUser.current !== userId || version !== refreshVersion.current) return false;
           setArrivals((prev) => [...prev, ...infos]);
         }
 
@@ -91,10 +97,12 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
             hasFault ? 'warning' : 'info',
           );
         }
+        return true;
       } catch {
         // 주기 조회 실패는 조용히 넘기고 다음 주기에 다시 시도합니다.
         // 아직 한 번도 받지 못했을 때만 오류 화면을 보여 줍니다.
-        if (knownIds.current === null) setError(true);
+        if (currentUser.current === userId && knownIds.current === null) setError(true);
+        return false;
       }
     },
     [userId, showToast],

@@ -19,6 +19,7 @@ import { CancelTaskDialog, ConfirmDialog } from '@/components/ConfirmDialog';
 import { FaultCard } from '@/components/FaultCard';
 import { FaultReportModal } from '@/components/FaultReportModal';
 import { ErrorState } from '@/components/ErrorState';
+import { getConnection, subscribeRecovered } from '@/api/connection';
 import {
   BulbIcon,
   CalibrateIcon,
@@ -49,6 +50,7 @@ import { SensorStatusSheet } from '@/components/SensorStatusSheet';
 import { TaskInfoSheet } from '@/components/TaskInfoSheet';
 import { C_TRACK_CENTER, MAP_ATTRIBUTION } from '@/constants/map';
 import { useAsync } from '@/hooks/useAsync';
+import { useVehicleCommunication } from '@/hooks/useVehicleCommunication';
 import { useUserLocation } from '@/hooks/useUserLocation';
 import { fetchRoute, fetchVehicle, sendVehicleAction, sendVehicleFaultReport, userMessage } from '@/remote';
 import type { VehicleAction } from '@/mocks/vehicleActions';
@@ -107,6 +109,7 @@ export default function VehicleDetailScreen() {
   const comingSoon = () => showToast('추후 지원 예정인 기능이에요', 'info');
   const { data, loading, error, reload } = useAsync(() => fetchVehicle(vin), [vin]);
   const [vehicle, setVehicle] = useState<Vehicle | undefined>(undefined);
+  const communication = useVehicleCommunication(vehicle);
   /** 서버 응답을 기다리는 제어 요청 (그동안 해당 버튼에 로딩 표시) */
   const [pending, setPending] = useState<VehicleAction | null>(null);
   const [taskSheetOpen, setTaskSheetOpen] = useState(false);
@@ -211,20 +214,25 @@ export default function VehicleDetailScreen() {
   useFocusEffect(
     useCallback(() => {
       if (!driving) return;
+      let busy = false;
+      let cancelled = false;
       const timer = setInterval(() => {
-        if (pendingRef.current) return;
+        if (pendingRef.current || busy || !['unknown','connected'].includes(getConnection().phase)) return;
+        busy = true;
+        const recoveredAt = getConnection().recoveredAt;
         fetchVehicle(vin)
           .then((next) => {
-            if (!next || pendingRef.current) return;
+            if (!next || pendingRef.current || cancelled || recoveredAt !== getConnection().recoveredAt) return;
             setVehicle(next);
             // 방금 도착했으면 알림을 바로 조회해서 도착 확인 창을 기다림 없이 띄웁니다 (평소엔 10초 주기)
             if (next.missionStatus === 3) refreshNotifications();
           })
           .catch(() => {
-            // 한 번 실패해도 다음 주기에 다시 시도합니다.
-          });
+            // 공통 연결 복구가 정상 상태를 확인한 뒤 다음 조회를 진행합니다.
+          })
+          .finally(() => {busy = false;});
       }, LIVE_REFRESH_MS);
-      return () => clearInterval(timer);
+      return () => {cancelled = true; clearInterval(timer);};
     }, [driving, vin, refreshNotifications]),
   );
 
@@ -237,11 +245,18 @@ export default function VehicleDetailScreen() {
   useEffect(() => {
     if (!activeMission) return;
     let cancelled = false;
-    fetchRoute(vin)
-      .then((path) => !cancelled && setRoute(path))
-      .catch(() => !cancelled && setRoute([]));
+    let version = 0;
+    const reloadRoute = () => {
+      const id = ++version;
+      fetchRoute(vin)
+        .then(path => !cancelled && id === version && setRoute(path))
+        .catch(() => !cancelled && id === version && setRoute([]));
+    };
+    reloadRoute();
+    const unsubscribe = subscribeRecovered(reloadRoute);
     return () => {
       cancelled = true;
+      unsubscribe();
     };
   }, [vin, activeMission, missionKey]);
 
@@ -350,7 +365,7 @@ export default function VehicleDetailScreen() {
   const poweredOff = vehicle.driveMode === 0;
   const inMission = !poweredOff && (vehicle.missionStatus === 1 || vehicle.missionStatus === 2);
   const paused = vehicle.missionStatus === 2;
-  const operation = OPERATION[vehicle.operationStatus];
+  const operation = vehicle.operationStatus === 'suspended' ? OPERATION[vehicle.operationStatus] : communication.badge ?? OPERATION[vehicle.operationStatus];
   const status = getVehicleStatus(vehicle);
   const distance = formatDistance(haversineMeters(distanceReference(userLocation), vehicle.position));
   const { lat, lng } = vehicle.position;
@@ -463,7 +478,7 @@ export default function VehicleDetailScreen() {
             {poweredOff ? (
               <StatCell label="통신 지연" value="–" muted />
             ) : (
-              <StatCell label="통신 지연" value={`${vehicle.latencyMs}`} unit="ms" />
+              <StatCell label="통신 지연" value={communication.latencyText} unit={communication.latencyUnit} tone={communication.delayWarning ? 'danger' : 'normal'} />
             )}
             <StatDivider />
             {poweredOff ? (

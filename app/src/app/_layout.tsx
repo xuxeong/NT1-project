@@ -9,6 +9,8 @@ import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
 
+import { NetworkBoundary } from '@/components/NetworkBoundary';
+
 import { AuthProvider, useAuth } from '@/store/auth';
 import { NotificationsProvider } from '@/store/notifications';
 import { ToastProvider } from '@/store/toast';
@@ -44,7 +46,7 @@ export default function RootLayout() {
         <NotificationsProvider>
           <VehicleFilterProvider>
             <StatusBar style="dark" />
-            <AppStack />
+            <NetworkBoundary><AppStack /></NetworkBoundary>
           </VehicleFilterProvider>
         </NotificationsProvider>
       </AuthProvider>
