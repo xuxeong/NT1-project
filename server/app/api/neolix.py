@@ -127,6 +127,8 @@ class BatchRequest(BaseModel):
 class FaultReportRequest(BaseModel):
     faultStatus: StrictInt = Field(1, description="1: 고장 신고 접수(이상), 0: 고장 해제(정상)")
     reason: str | None = Field(None, description="고장 신고 사유 또는 증상 메모")
+    reporter_user_id: str | None = Field(None, description="고장을 신고한 담당자 계정 ID (선택)")
+    reporterUserId: str | None = Field(None, description="고장을 신고한 담당자 계정 ID (camelCase 선택 호환)")
 
 
 @dataclass
@@ -377,7 +379,8 @@ async def report_fault(vin: str, body: FaultReportRequest | None = None):
     req = body or FaultReportRequest()
     if req.faultStatus not in (0, 1):
         raise MockError(422, "MOCK_INVALID", "faultStatus는 0 또는 1이어야 합니다.")
-    simulator.report_fault(state.id, req.faultStatus, req.reason)
+    reporter = (req.reporter_user_id or req.reporterUserId or "").strip() or None
+    simulator.report_fault(state.id, req.faultStatus, req.reason, reporter_user_id=reporter)
     return success({
         "vin": state.id,
         "faultStatus": state.fault_status,

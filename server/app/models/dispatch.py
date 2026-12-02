@@ -9,6 +9,12 @@ class DispatchRequest(BaseModel):
     target_name: Optional[str] = Field(None, description="목표 POI(지점) 표시 명칭 (선택)")
     target_lat: Optional[float] = Field(None, ge=-90, le=90, allow_inf_nan=False)
     target_lng: Optional[float] = Field(None, ge=-180, le=180, allow_inf_nan=False)
+    notify_user_id: Optional[str] = Field(
+        None, description="출발·도착 알림을 받을 담당자 계정 ID (선택, 생략 시 차량 담당자 전원)"
+    )
+    dispatcher_user_id: Optional[str] = Field(
+        None, description="배차를 실행한 담당자 계정 ID (선택, 알림 보낸 사람으로 기록)"
+    )
 
     @model_validator(mode="after")
     def validate_destination(self):
