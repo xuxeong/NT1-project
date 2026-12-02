@@ -40,6 +40,28 @@ def init_db(target_engine=None) -> None:
             for index in models.VehicleEventRecord.__table__.indexes:
                 if any(column.name == 'task_id' for column in index.columns):
                     index.create(bind=connection, checkfirst=True)
+            inspector = inspect(connection)
+            table_names = set(inspector.get_table_names())
+            if 'mission_logs' in table_names:
+                mission_cols = {c['name'] for c in inspector.get_columns('mission_logs')}
+                for col_name, col_type in (('notify_user_id', 'VARCHAR(64)'), ('dispatcher_user_id', 'VARCHAR(64)')):
+                    if col_name not in mission_cols:
+                        if connection.dialect.name == 'postgresql':
+                            connection.execute(text(f'ALTER TABLE mission_logs ADD COLUMN IF NOT EXISTS {col_name} {col_type}'))
+                        else:
+                            connection.execute(text(f'ALTER TABLE mission_logs ADD COLUMN {col_name} {col_type}'))
+            if 'manager_notifications' in table_names:
+                notif_cols = {c['name'] for c in inspector.get_columns('manager_notifications')}
+                for col_name, col_type in (
+                    ('sender_user_id', 'VARCHAR(64)'),
+                    ('sender_name', 'VARCHAR(100)'),
+                    ('sender_phone', 'VARCHAR(40)'),
+                ):
+                    if col_name not in notif_cols:
+                        if connection.dialect.name == 'postgresql':
+                            connection.execute(text(f'ALTER TABLE manager_notifications ADD COLUMN IF NOT EXISTS {col_name} {col_type}'))
+                        else:
+                            connection.execute(text(f'ALTER TABLE manager_notifications ADD COLUMN {col_name} {col_type}'))
     except Exception as exc:
         print(f"[DB Warning] 데이터베이스 초기화 실패 (인메모리 모드로 계속 동작): {exc}")
 

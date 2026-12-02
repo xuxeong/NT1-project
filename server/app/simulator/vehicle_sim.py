@@ -179,7 +179,15 @@ class VehicleSimulator:
             'path': [{'lat': p[0], 'lng': p[1]} for p in points],
         }
 
-    def start_dispatch_coordinate(self, vehicle_id, lat, lng, target_name: Optional[str] = None):
+    def start_dispatch_coordinate(
+        self,
+        vehicle_id,
+        lat,
+        lng,
+        target_name: Optional[str] = None,
+        notify_user_id: Optional[str] = None,
+        dispatcher_user_id: Optional[str] = None,
+    ):
         vehicle = self.vehicles[vehicle_id]
         if not vehicle.dispatch_available:
             raise ValueError("현재 차량 상태에서 배차할 수 없습니다.")
@@ -190,6 +198,8 @@ class VehicleSimulator:
         self._loop_routes.pop(vehicle_id, None)
         self._loop_started.discard(vehicle_id)
         resolved_name = (target_name or '').strip() or '지도에서 선택한 목적지'
+        resolved_notify = (notify_user_id or '').strip() or None
+        resolved_dispatcher = (dispatcher_user_id or '').strip() or None
         vehicle.task = VehicleTask(
             task_id=f'pin_{time.time_ns()}', kind='point',
             target_stop_name=resolved_name,
@@ -198,6 +208,8 @@ class VehicleSimulator:
             remaining_distance_m=plan['distance_m'],
             progress_percent=0.0,
             phase=TaskPhase.DRIVING,
+            notify_user_id=resolved_notify,
+            dispatcher_user_id=resolved_dispatcher,
         )
         self.coordinate_missions[vehicle_id] = {
             'task': vehicle.task,
@@ -304,7 +316,13 @@ class VehicleSimulator:
                 self.stop(vehicle_id)
         return True
 
-    def report_fault(self, vehicle_id: str, fault_status: int, reason: Optional[str] = None) -> bool:
+    def report_fault(
+        self,
+        vehicle_id: str,
+        fault_status: int,
+        reason: Optional[str] = None,
+        reporter_user_id: Optional[str] = None,
+    ) -> bool:
         """차량 고장 신고 접수(fault_status=1) 또는 해제(fault_status=0)"""
         if type(fault_status) is not int or fault_status not in (0, 1):
             raise ValueError("fault_status는 정수 0 또는 1이어야 합니다.")

@@ -70,6 +70,12 @@ class VehicleTask(BaseModel):
     arrived_at_ms: Optional[int] = Field(
         None, description="목적지 도착 시각(ms). 완료 전에는 null이며 다음 배차까지 보존합니다."
     )
+    notify_user_id: Optional[str] = Field(
+        None, description="출발·도착 알림을 받을 담당자 계정 ID (생략 시 차량 담당자 전원)"
+    )
+    dispatcher_user_id: Optional[str] = Field(
+        None, description="배차를 실행한 담당자 계정 ID (알림 보낸 사람)"
+    )
     paused: bool = False
     loops_done: int = 0
     loops_total: Optional[int] = None

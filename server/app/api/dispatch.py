@@ -45,7 +45,12 @@ async def dispatch_vehicle(req: DispatchRequest):
                 raise HTTPException(status_code=422, detail="목적지 위도·경도를 함께 보내 주세요.")
             try:
                 plan = simulator.start_dispatch_coordinate(
-                    req.vehicle_id, req.target_lat, req.target_lng, target_name=req.target_name
+                    req.vehicle_id,
+                    req.target_lat,
+                    req.target_lng,
+                    target_name=req.target_name,
+                    notify_user_id=req.notify_user_id,
+                    dispatcher_user_id=req.dispatcher_user_id,
                 )
             except ValueError as error:
                 raise HTTPException(status_code=422, detail=str(error)) from error
