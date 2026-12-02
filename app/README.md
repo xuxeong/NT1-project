@@ -88,10 +88,9 @@ npx expo start --android
 * 로그인: `POST /api/managers/login`. 로그인하면 `GET /api/vehicles?user_id=`로 담당 차량만 받습니다.
 * 차량 목록·상세: `GET /api/vehicles`, `/api/vehicles/{vin}`을 주기적으로 조회합니다 (목록 3초, 주행 중인 상세 1초). 작업 이름·ID는 `getCurrentMission`으로 작업당 한 번만 가져옵니다.
 * 제어: 일시정지·재개·고장 신고/해제는 `/mock/vehicles/{vin}/*`, 취소·전원은 NT1 공식 API(`vehicleCancel`, `powerOnOff`). 모두 토큰 + SHA-1 서명을 붙입니다.
-* 지도 핀 목적지: 지도를 멈추면 `POST /api/dispatch/preview`, '출발'은 `POST /api/dispatch`, 진행 중인 경로는 `GET /api/dispatch/{vin}/route`.
-* 알림: `GET /api/managers/notifications?user_id=`를 10초마다 조회합니다 (도착·고장 신고). 알림 시각은 서버가 'Z' 없이 UTC로 내려 주므로 앱이 UTC로 읽습니다 (`api/managers.ts`).
+* 지도 핀 목적지: 지도를 멈추면 `POST /api/dispatch/preview`, '출발'은 `POST /api/dispatch` (`target_name`, `notify_user_id`, `dispatcher_user_id` 포함), 진행 중인 경로는 `GET /api/dispatch/{vin}/route`.
+* 알림: `GET /api/managers/notifications?user_id=`를 10초마다 조회합니다 (출발·도착·고장 신고, 보낸 사람 `sender` 포함). 고장 신고 시 `reporter_user_id`를 함께 전송합니다.
 * 서버가 거절하면(409 등) 서버의 이유 문구를 토스트로 보여 줍니다 (`userMessage`). 서버가 꺼져 있으면 "서버에 연결할 수 없어요".
-* 서버에 아직 없어서 앱이 보내지 못하는 것 (서버팀 요청): 출발(DEPARTED) 알림, 알림의 보낸 사람, 배차 때 '알림 받을 담당자'·'운행시킨 사람', 고장 신고한 사람.
 
 ---
 

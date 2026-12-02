@@ -165,3 +165,7 @@
 
   3. **자동화 테스트 검증 (`tests/test_manager_auth.py`)**:
      * 출발(`DEPARTED`)·고장(`FAULT_REPORT`)·도착(`ARRIVED`) 3단계 알림 흐름, 수신자 지정(`admin` → `manager1`) 격리, 고장 신고 전원 발송 + `sender` 정보, UTC `Z` 표기 및 서버 재시작 후 알림 수신자 보존 검증 테스트 추가 (전체 **100개 pytest 100% 통과**).
+
+  4. **모바일 앱 통신 계층 연동 마무리 및 실기기 검증 (`app/src/api/dispatch.ts`, `app/src/api/vehicles.ts`, `app/src/api/managers.ts`, `app/README.md`)**:
+     * `sendDispatch`에서 `notify_user_id`·`dispatcher_user_id`, `sendVehicleFaultReport`에서 `reporter_user_id`를 서버로 전송하고, `fetchNotifications`에서 서버 `sender` 객체를 앱 `NotificationSender`로 매핑하도록 연동.
+     * 앱 TypeScript 타입 검사(`npm run typecheck`), 앱 통신 복구 검사(`11/11`) 통과 및 Android 실기기(Expo Go)에서 `admin → manager1` 담당자 지정 출발·도착 알림과 고장 신고자 이름·연락처 표시 정상 동작 확인.

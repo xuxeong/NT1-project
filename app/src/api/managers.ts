@@ -46,11 +46,18 @@ export async function fetchVehicleManagers(vin: string): Promise<Manager[]> {
   return r.managers.filter((m) => m.assigned_vehicle_ids?.includes(vin)).map(toManager);
 }
 
+interface ServerNotificationSender {
+  user_id: string;
+  name: string;
+  phone: string;
+}
+
 interface ServerNotification {
   id: number;
   user_id: string;
   vehicle_id: string;
   trigger_type: string;
+  sender?: ServerNotificationSender | null;
   message: string;
   created_at: string | null;
 }
@@ -58,12 +65,11 @@ interface ServerNotification {
 const TYPE: Record<string, AppNotification['type']> = {
   ARRIVED: 'arrived',
   FAULT_REPORT: 'faultReport',
-  DEPARTED: 'departed', // 서버에 출발 알림이 추가되면 바로 쓸 수 있도록 미리 연결
+  DEPARTED: 'departed',
 };
 
 /**
  * 서버 시각 문자열 → ms.
- * 서버(SQLite)는 UTC 시각을 'Z' 없이 내려 주는데, 그대로 읽으면 한국 시간으로 오해해 9시간 어긋납니다.
  * 시간대 표시가 없으면 UTC로 읽고, 소수점은 밀리초(3자리)까지만 씁니다.
  */
 export function parseServerTime(value: string | null): number {
@@ -76,8 +82,7 @@ export function parseServerTime(value: string | null): number {
 
 /**
  * 내가 받은 알림 (최신순).
- * TODO(서버팀 요청): 서버 알림에는 보낸 사람(sender)이 없어 sender는 null입니다.
- * 앱 화면은 '보낸 사람 정보 없음'으로 보여 주고, 내가 보낸 알림도 새 알림으로 취급합니다.
+ * 서버에서 내려 주는 보낸 사람(sender) 정보를 앱 NotificationSender 형태로 변환합니다.
  */
 export async function fetchNotifications(userId: string): Promise<AppNotification[]> {
   const r = await adminRequest<{ notifications: ServerNotification[] }>(
@@ -91,7 +96,9 @@ export async function fetchNotifications(userId: string): Promise<AppNotificatio
       recipientUserId: n.user_id,
       vehicleId: n.vehicle_id,
       type: TYPE[n.trigger_type],
-      sender: null,
+      sender: n.sender
+        ? { userId: n.sender.user_id, name: n.sender.name, phone: n.sender.phone }
+        : null,
       message: n.message,
       createdAt: parseServerTime(n.created_at),
     }))

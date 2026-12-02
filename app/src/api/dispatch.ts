@@ -32,22 +32,25 @@ export async function previewDispatch(vehicle: Vehicle, target: LatLng): Promise
  * 배차 확정. 성공하면 주행을 시작한 차량 상태를 돌려줍니다.
  * 배차할 수 없으면 ApiError(kind: 'state', 서버 409)이고 message에 서버가 알려 준 이유가 들어 있습니다.
  *
- * request.notifyUserId(알림 받을 담당자)와 dispatcherUserId(운행시킨 사람)는 서버 배차 요청에 칸이 없어 보내지 않습니다.
- * 지금은 서버가 도착·고장 알림을 그 차량 담당자 모두에게 보냅니다.
- * TODO(서버팀 요청): 배차 요청에 notify_user_id·dispatcher_user_id를 받고, 출발(DEPARTED) 알림과 보낸 사람(sender)을 추가해 주세요.
+ * request.notifyUserId(알림 받을 담당자)와 dispatcherUserId(운행시킨 사람)를 함께 보내면
+ * 서버가 출발(DEPARTED)·도착(ARRIVED) 알림을 지정한 담당자에게만 보내고 보낸 사람(sender)으로 기록합니다.
  */
 export async function sendDispatch(
   vehicle: Vehicle,
   request: DispatchRequest,
-  _dispatcherUserId?: string,
+  dispatcherUserId?: string,
 ): Promise<Vehicle> {
   const name = request.targetName.trim();
+  const notifyUserId = request.notifyUserId?.trim();
+  const dispatcher = dispatcherUserId?.trim();
   await adminRequest('POST', '/api/dispatch', {
     vehicle_id: vehicle.vin,
     kind: 'point',
     target_lat: request.target.lat,
     target_lng: request.target.lng,
     ...(name ? { target_name: name } : {}),
+    ...(notifyUserId ? { notify_user_id: notifyUserId } : {}),
+    ...(dispatcher ? { dispatcher_user_id: dispatcher } : {}),
   });
   return (await fetchVehicle(vehicle.vin)) ?? vehicle;
 }
