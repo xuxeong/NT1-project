@@ -38,6 +38,8 @@ export function kindFromStatus(status: number): ApiErrorKind {
 /** 토스트·안내에 보여 줄 한국어 문구. 서버가 준 문구가 의미 있는 경우(상태 충돌)에만 그대로 씁니다. */
 export function userMessage(error: unknown, fallback = '요청을 보내지 못했어요. 다시 시도해 주세요'): string {
   if (!(error instanceof ApiError)) return fallback;
+  if (error.code === 'REQUEST_OUTCOME_UNKNOWN') return '처리 결과를 확인하지 못했어요. 연결 복구 후 차량 상태를 확인해 주세요';
+  if (error.code === 'CONNECTION_UNAVAILABLE') return '연결 복구 후 차량 상태를 확인해 주세요';
   switch (error.kind) {
     case 'network':
     case 'timeout':

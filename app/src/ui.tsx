@@ -157,12 +157,14 @@ export function StatCell({
   value,
   unit,
   muted,
+  tone = 'normal',
 }: {
   label: ReactNode;
   value: string;
   unit?: string;
   /** 값을 흐리게 (예: 전원 꺼짐일 때 통신 지연 '–') */
   muted?: boolean;
+  tone?: 'normal' | 'danger';
 }) {
   return (
     <View style={styles.statCell}>
@@ -171,8 +173,8 @@ export function StatCell({
         {label}
       </Text>
       <View style={styles.statValueRow}>
-        <Text style={[styles.statValue, muted && { color: colors.textTertiary }]}>{value}</Text>
-        {unit ? <Text style={styles.statUnit}>{unit}</Text> : null}
+        <Text style={[styles.statValue, muted && { color: colors.textTertiary }, tone === 'danger' && {color:colors.danger}]}>{value}</Text>
+        {unit ? <Text style={[styles.statUnit, tone === 'danger' && {color:colors.danger}]}>{unit}</Text> : null}
       </View>
     </View>
   );

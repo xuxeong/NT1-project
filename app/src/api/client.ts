@@ -1,6 +1,7 @@
 import { MOCK_BASE_URL } from '@/constants/server';
 
 import { API_CONFIG } from './config';
+import { beginRequest, requestResponded, requestFailed, getConnection } from './connection';
 import { ApiError, kindFromStatus } from './errors';
 import { sha1Hex } from './sha1';
 
@@ -28,6 +29,8 @@ interface RawResponse {
 }
 
 async function rawFetch(url: string, init: RequestInit = {}): Promise<RawResponse> {
+  const requestId = beginRequest();
+  const startedAt = Date.now();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), API_CONFIG.timeoutMs);
   try {
@@ -39,12 +42,26 @@ async function rawFetch(url: string, init: RequestInit = {}): Promise<RawRespons
     } catch {
       body = null; // JSON이 아니면 본문 없이 상태 코드만 사용
     }
+    const businessRequest = /\/(?:api\/(?:vehicles|dispatch|managers)|mock|openapi-server|auth)(?:\/|$|\?)/.test(url);
+    requestResponded(requestId, response.status, Date.now() - startedAt, businessRequest);
     return { status: response.status, body };
   } catch (e) {
-    if (controller.signal.aborted) throw new ApiError('timeout', '응답 시간이 초과되었어요');
-    throw new ApiError('network', e instanceof Error ? e.message : '네트워크 오류');
+    const timedOut = controller.signal.aborted;
+    requestFailed(requestId, timedOut ? '서버 응답 시간이 초과되었어요' : '서버와 연결이 끊겼어요');
+    const mutation = isMutation(url, init.method ?? 'GET');
+    throw new ApiError(timedOut ? 'timeout' : 'network', timedOut ? '응답 시간이 초과되었어요' : '네트워크 오류', 0, mutation ? 'REQUEST_OUTCOME_UNKNOWN' : undefined);
   } finally {
     clearTimeout(timer);
+  }
+}
+
+function isMutation(path: string, method: string): boolean {
+  if (method === 'GET') return false;
+  return /\/api\/dispatch(?:$|\?)|\/api\/vehicles\/[^/]+\/control|\/mock\/vehicles\/[^/]+\/(?:pause|resume|fault)|\/(?:vehicleCancel|powerOnOff|vehicleStart)(?:\/|$|\?)/.test(path);
+}
+function guardMutation(path: string, method: string) {
+  if (isMutation(path, method) && ['degraded','disconnected','recovering'].includes(getConnection().phase)) {
+    throw new ApiError('network', '연결 복구 후 차량 상태를 확인해 주세요', 0, 'CONNECTION_UNAVAILABLE');
   }
 }
 
@@ -108,6 +125,7 @@ interface SignedOptions {
 
 async function sendSigned(path: string, options: SignedOptions, forceRefresh: boolean): Promise<RawResponse> {
   const t = await getToken(forceRefresh);
+  guardMutation(path, 'POST');
   const timeStamp = String(Math.floor(Date.now() / 1000));
   const nonce = String(10 + Math.floor(Math.random() * 90)); // 10~99
   const url =
@@ -134,6 +152,7 @@ async function sendSigned(path: string, options: SignedOptions, forceRefresh: bo
  * 인증 실패(401)면 토큰을 새로 받아 한 번 다시 시도합니다.
  */
 export async function signedPost<T>(path: string, options: SignedOptions = {}): Promise<T> {
+  guardMutation(path, 'POST');
   let res = await sendSigned(path, options, false);
   if (res.status === 401) res = await sendSigned(path, options, true);
   if (res.status !== 200) throw toApiError(res);
@@ -147,6 +166,7 @@ export async function signedPost<T>(path: string, options: SignedOptions = {}): 
 
 /** 관제 API 호출. 응답 본문을 그대로 돌려줍니다. */
 export async function adminRequest<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
+  guardMutation(path, method);
   const res = await rawFetch(`${MOCK_BASE_URL}${path}`, {
     method,
     headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,

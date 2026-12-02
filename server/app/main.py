@@ -13,6 +13,7 @@ from app.api.neolix import router as neolix_router
 from app.simulator.vehicle_sim import simulator
 from app.db.repository import db_logger
 from app.models.vehicle import TaskPhase
+from app.api.faults import router as faults_router, FaultHTTPMiddleware, interrupt_experiments, stop_recovery_tasks
 
 TILE_CACHE_DIR = Path(__file__).resolve().parent.parent / ".tile_cache"
 OSM_TILE_HEADERS = {"User-Agent": "NT1-Neolix-Mock-Server/0.1 (Gachon-University-C-Track-Simulator)"}
@@ -30,9 +31,11 @@ def get_osm_http_client() -> httpx.AsyncClient:
 async def lifespan(app: FastAPI):
     # 서버 기동 시: DB에서 이전 차량 위치·배터리·진행 중 배차 작업을 이어받거나(Restore) 초기 차량을 적재하고 1Hz 시뮬레이션 시작
     db_logger.restore_or_seed_simulator(simulator)
+    interrupt_experiments()
     simulator.start_background_loop()
     yield
     # 서버 종료 시: 시뮬레이션 태스크 및 외부 HTTP 커넥션 풀 정리
+    await stop_recovery_tasks()
     simulator.stop_background_loop()
     global _osm_http_client
     if _osm_http_client is not None and not _osm_http_client.is_closed:
@@ -54,6 +57,8 @@ NT1 실습 프로젝트 SW Architecture를 준수하여 구현된 **FastAPI 기�
     lifespan=lifespan,
 )
 
+app.add_middleware(FaultHTTPMiddleware)
+
 # CORS 설정 (모바일 앱 및 프론트엔드 연동)
 app.add_middleware(
     CORSMiddleware,
@@ -69,6 +74,7 @@ app.include_router(dispatch_router, prefix=API_V1_PREFIX)
 app.include_router(routes_router, prefix=API_V1_PREFIX)
 app.include_router(managers_router, prefix=API_V1_PREFIX)
 app.include_router(neolix_router)
+app.include_router(faults_router, prefix=API_V1_PREFIX)
 
 
 @app.get("/", tags=["Health"])

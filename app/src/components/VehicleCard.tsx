@@ -2,6 +2,7 @@ import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { BatteryIcon, DistanceIcon, PinIcon, SignalIcon } from '@/components/icons';
 import { StatusChip } from '@/components/StatusChip';
+import { useVehicleCommunication } from '@/hooks/useVehicleCommunication';
 import type { LatLng, Vehicle } from '@/types/vehicle';
 import { distanceReference, formatDistance, haversineMeters } from '@/utils/geo';
 import { getVehicleStatus } from '@/utils/vehicleStatus';
@@ -20,7 +21,10 @@ type Props = {
 
 /** 차량 목록의 카드 한 장 */
 export function VehicleCard({ vehicle, userLocation, highlight = '', onPress }: Props) {
-  const status = getVehicleStatus(vehicle);
+  const communication = useVehicleCommunication(vehicle);
+  const baseStatus = getVehicleStatus(vehicle);
+  const knownFault = !vehicle.powerState || vehicle.faultStatus === 1 || vehicle.driveMode === 0;
+  const status = knownFault ? baseStatus : communication.badge ?? baseStatus;
   const distance = formatDistance(haversineMeters(distanceReference(userLocation), vehicle.position));
 
   return (
@@ -47,7 +51,7 @@ export function VehicleCard({ vehicle, userLocation, highlight = '', onPress }: 
         <View style={styles.statsRow}>
           <Stat icon={<DistanceIcon width={14} height={14} />} value={distance} />
           <Stat icon={<BatteryIcon width={14} height={14} />} value={`${Math.round(vehicle.realBattery)}%`} />
-          <Stat icon={<SignalIcon width={14} height={14} />} value={`${vehicle.latencyMs} ms`} />
+          <Stat icon={<SignalIcon width={14} height={14} />} value={communication.latencyUnit ? `${communication.latencyText} ${communication.latencyUnit}` : communication.latencyText} warning={communication.delayWarning} />
         </View>
       </View>
     </Pressable>
@@ -67,11 +71,11 @@ function Highlighted({ text, query }: { text: string; query: string }) {
   );
 }
 
-function Stat({ icon, value }: { icon: React.ReactNode; value: string }) {
+function Stat({ icon, value, warning = false }: { icon: React.ReactNode; value: string; warning?: boolean }) {
   return (
     <View style={styles.stat}>
       {icon}
-      <Text style={styles.statText}>{value}</Text>
+      <Text style={[styles.statText, warning && {color:colors.danger}]}>{value}</Text>
     </View>
   );
 }

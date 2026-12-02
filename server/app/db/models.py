@@ -126,3 +126,36 @@ class PoiStopRecord(Base):
     high_precision: Mapped[bool] = mapped_column(Boolean, default=True)
     has_docking: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class FaultExperimentRecord(Base):
+    """장애 주입 실험의 시작·해제와 영향 요청 수. 활성 주입은 재시작 시 해제합니다."""
+    __tablename__ = "fault_experiments"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(24), nullable=False)
+    vehicle_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    parameters_json: Mapped[str] = mapped_column(Text, nullable=False)
+    started_at_ms: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    recovered_at_ms: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    recovery_reason: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    affected_requests: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class FaultRecoveryCheckRecord(Base):
+    __tablename__ = "fault_recovery_checks"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    experiment_id: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
+    checked_at_ms: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    result_json: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class ClientNetworkRecoveryRecord(Base):
+    """앱이 읽기 동기화 완료 후 보고한 복구 결과. 시각은 클라이언트 기준입니다."""
+    __tablename__ = "client_network_recoveries"
+    id: Mapped[str] = mapped_column(String(120), primary_key=True)
+    user_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    disconnected_at_ms: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    recovered_at_ms: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    received_at_ms: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False)
+    reason: Mapped[str] = mapped_column(String(200), nullable=False)
