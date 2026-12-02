@@ -211,3 +211,113 @@ async def test_sensor_recovery_fails_with_independent_fault(client, experiment):
 async def test_removed_timer_setting_is_rejected(client):
     response = await client.post('/api/faults', json={'kind': 'network_disconnect', 'recovery_after_seconds': 10})
     assert response.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_client_recovery_report_idempotency_and_clock_scope(client):
+    payload = {'id': 'app-session-1.outage-1', 'user_id': 'manager1',
+               'disconnected_at_ms': 1000, 'recovered_at_ms': 4500,
+               'attempts': 3, 'reason': 'timeout'}
+    first = await client.post('/api/faults/client-recoveries', json=payload)
+    assert first.status_code == 200
+    duplicate = await client.post('/api/faults/client-recoveries', json=payload)
+    assert duplicate.json() == first.json()
+    rows = (await client.get('/api/faults/client-recoveries')).json()['recoveries']
+    assert len(rows) == 1
+    assert rows[0]['duration_ms'] == 3500
+    assert rows[0]['scope'] == 'client_reported'
+    assert rows[0]['received_at_ms'] > rows[0]['recovered_at_ms']
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('change', [
+    {'recovered_at_ms': 999}, {'disconnected_at_ms': 0}, {'attempts': 0},
+    {'id': ''}, {'reason': 'x' * 201}, {'extra': True},
+])
+async def test_invalid_client_recovery_report(client, change):
+    payload = {'id': 'report', 'user_id': None, 'disconnected_at_ms': 1000,
+               'recovered_at_ms': 2000, 'attempts': 1, 'reason': 'network'}
+    payload.update(change)
+    assert (await client.post('/api/faults/client-recoveries', json=payload)).status_code == 422
+    assert (await client.get('/api/faults/client-recoveries')).json()['recoveries'] == []
+
+
+@pytest.mark.asyncio
+async def test_client_recovery_list_bounds_and_login_scope(client):
+    payload = {'id': 'login-screen', 'user_id': None, 'disconnected_at_ms': 1000,
+               'recovered_at_ms': 2000, 'attempts': 1, 'reason': 'network'}
+    result = (await client.post('/api/faults/client-recoveries', json=payload)).json()
+    assert '로그인 전' in result['recovery']['method']
+    for limit in (0, 201):
+        assert (await client.get('/api/faults/client-recoveries', params={'limit': limit})).status_code == 422
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('kind', ['network_delay', 'network_disconnect'])
+async def test_demo_fault_waits_for_app_reconnect_button(client, monkeypatch, kind):
+    response = await client.post('/api/faults', json={
+        'kind': kind, 'recovery_mode': 'on_reconnect', 'max_attempts': 1,
+    })
+    assert response.status_code == 201
+    row = response.json()
+    await asyncio.sleep(0)
+    assert row['id'] in faults.active
+    assert row['id'] not in faults.recovery_tasks
+    assert (await client.get('/api/faults')).json()['history'][0]['status'] == 'active'
+    monkeypatch.setattr(faults, 'auto_recover', AUTO_RECOVER)
+    result = (await client.post('/api/faults/network/reconnect')).json()
+    assert result['attempted'] is True
+    assert result['check']['recovered'] is True
+    assert result['check']['trigger'] == 'client_reconnect_button'
+    assert row['id'] not in faults.active
+    assert (await client.get('/api/vehicles')).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_reconnect_without_injected_fault_does_not_change_vehicle(client, experiment):
+    sim, _ = experiment
+    before = sim.get_vehicle('X3S1181').model_dump()
+    result = (await client.post('/api/faults/network/reconnect')).json()
+    assert result['attempted'] is False
+    assert result['check'] is None
+    assert sim.get_vehicle('X3S1181').model_dump() == before
+
+
+@pytest.mark.asyncio
+async def test_reconnect_button_cannot_clear_persistent_fault(client, monkeypatch):
+    row = (await client.post('/api/faults', json={
+        'kind': 'network_disconnect', 'recovery_mode': 'persistent', 'max_attempts': 1,
+    })).json()
+    await asyncio.sleep(0)
+    monkeypatch.setattr(faults, 'auto_recover', AUTO_RECOVER)
+    result = (await client.post('/api/faults/network/reconnect')).json()
+    assert result['check']['recovered'] is False
+    assert result['check']['phase'] == 'needs_inspection'
+    assert row['id'] in faults.active
+    assert (await client.get('/api/vehicles')).status_code == 503
+
+
+@pytest.mark.asyncio
+async def test_button_demo_mode_is_network_only(client):
+    result = await client.post('/api/faults', json={
+        'kind': 'gps_error', 'vehicle_id': 'X3S1181', 'recovery_mode': 'on_reconnect',
+    })
+    assert result.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_app_automatic_wait_trigger_is_recorded(client, monkeypatch):
+    await client.post('/api/faults', json={
+        'kind': 'network_disconnect', 'recovery_mode': 'on_reconnect', 'max_attempts': 1,
+    })
+    monkeypatch.setattr(faults, 'auto_recover', AUTO_RECOVER)
+    response = await client.post('/api/faults/network/reconnect', json={'trigger': 'client_idle_timeout'})
+    assert response.status_code == 200
+    assert response.json()['check']['recovered'] is True
+    assert response.json()['check']['trigger'] == 'client_idle_timeout'
+
+
+@pytest.mark.asyncio
+async def test_unknown_recovery_trigger_is_rejected(client):
+    response = await client.post('/api/faults/network/reconnect', json={'trigger': 'unconditional_release'})
+    assert response.status_code == 422
