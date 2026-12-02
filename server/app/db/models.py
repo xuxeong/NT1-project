@@ -147,3 +147,15 @@ class FaultRecoveryCheckRecord(Base):
     experiment_id: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
     checked_at_ms: Mapped[int] = mapped_column(BigInteger, nullable=False)
     result_json: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class ClientNetworkRecoveryRecord(Base):
+    """앱이 읽기 동기화 완료 후 보고한 복구 결과. 시각은 클라이언트 기준입니다."""
+    __tablename__ = "client_network_recoveries"
+    id: Mapped[str] = mapped_column(String(120), primary_key=True)
+    user_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    disconnected_at_ms: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    recovered_at_ms: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    received_at_ms: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False)
+    reason: Mapped[str] = mapped_column(String(200), nullable=False)

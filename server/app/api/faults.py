@@ -12,7 +12,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from starlette.responses import JSONResponse
 
-from app.db.models import FaultExperimentRecord, FaultRecoveryCheckRecord
+from app.db.models import FaultExperimentRecord, FaultRecoveryCheckRecord, ClientNetworkRecoveryRecord
 from app.db.repository import db_logger
 from app.simulator.vehicle_sim import simulator
 
@@ -25,7 +25,7 @@ class FaultRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     kind: Literal["network_delay", "network_disconnect", "gps_error", "sensor_fault"]
     vehicle_id: str | None = None
-    recovery_mode: Literal["transient", "persistent"] = "transient"
+    recovery_mode: Literal["transient", "persistent", "on_reconnect"] = "transient"
     max_attempts: int = Field(3, ge=1, le=5)
     delay_ms: int = Field(3000, ge=1, le=30000)
     gps_offset_m: float = Field(20, ge=1, le=200, allow_inf_nan=False)
@@ -37,6 +37,8 @@ class FaultRequest(BaseModel):
             raise ValueError("네트워크 장애는 앱 HTTP 전체에 적용하며 차량 ID를 지정하지 않습니다.")
         if self.kind in ("gps_error", "sensor_fault") and not self.vehicle_id:
             raise ValueError("차량 ID가 필요합니다.")
+        if self.recovery_mode == "on_reconnect" and not self.kind.startswith("network_"):
+            raise ValueError("앱 다시 연결 시 복구 모드는 네트워크 장애에만 사용합니다.")
         return self
 
 
@@ -68,6 +70,50 @@ def interrupt_experiments():
     for vehicle in simulator.get_all_vehicles():
         vehicle._injected_gps_m = 0
         vehicle._injected_sensor = None
+
+
+class ClientRecoveryReport(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str = Field(min_length=1, max_length=120)
+    user_id: str | None = Field(None, max_length=64)
+    disconnected_at_ms: int = Field(ge=1)
+    recovered_at_ms: int = Field(ge=1)
+    attempts: int = Field(ge=1, le=100000)
+    reason: str = Field(max_length=200)
+
+    @model_validator(mode="after")
+    def check_times(self):
+        if self.recovered_at_ms < self.disconnected_at_ms:
+            raise ValueError("복구 시각은 장애 감지 시각 이후여야 합니다.")
+        return self
+
+
+def client_recovery_dict(row):
+    return {"id": row.id, "user_id": row.user_id, "disconnected_at_ms": row.disconnected_at_ms,
+            "recovered_at_ms": row.recovered_at_ms, "received_at_ms": row.received_at_ms,
+            "duration_ms": row.recovered_at_ms - row.disconnected_at_ms,
+            "attempts": row.attempts, "reason": row.reason,
+            "scope": "client_reported", "method": ("앱에서 차량·작업·알림 조회 후 동기화 완료 보고" if row.user_id else "로그인 전 앱에서 차량 조회 경로 정상 응답 확인")}
+
+
+@router.post("/client-recoveries")
+async def record_client_recovery(report: ClientRecoveryReport):
+    db_logger.ensure_initialized()
+    with db_logger.session_factory() as db:
+        row = db.get(ClientNetworkRecoveryRecord, report.id)
+        if row is None:
+            row = ClientNetworkRecoveryRecord(**report.model_dump(), received_at_ms=now_ms())
+            db.add(row)
+            db.commit()
+        return {"ok": True, "recovery": client_recovery_dict(row)}
+
+
+@router.get("/client-recoveries")
+async def get_client_recoveries(limit: int = Query(50, ge=1, le=200)):
+    db_logger.ensure_initialized()
+    with db_logger.session_factory() as db:
+        rows = db.query(ClientNetworkRecoveryRecord).order_by(ClientNetworkRecoveryRecord.received_at_ms.desc()).limit(limit).all()
+        return {"recoveries": [client_recovery_dict(row) for row in rows]}
 
 
 @router.get("")
@@ -112,8 +158,9 @@ async def inject_fault(req: FaultRequest, request: Request):
             vehicle._injected_sensor = req.sensor
         db_logger.log_event(vehicle, "FAULT_INJECTED", json.dumps(item, ensure_ascii=False),
                             task_id=vehicle.task.task_id if vehicle.task else None)
-    task = asyncio.create_task(auto_recover(item["id"], request))
-    recovery_tasks[item["id"]] = task
+    if req.recovery_mode != "on_reconnect":
+        task = asyncio.create_task(auto_recover(item["id"], request))
+        recovery_tasks[item["id"]] = task
     return item
 
 
@@ -224,6 +271,28 @@ def restore_injection(item):
             vehicle._injected_sensor = item["parameters"]["sensor"]
 
 
+class NetworkReconnectRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    trigger: Literal["client_reconnect_button", "client_idle_timeout"] = "client_reconnect_button"
+
+
+@router.post("/network/reconnect")
+async def reconnect_from_app(request: Request, options: NetworkReconnectRequest | None = None):
+    """Start a simulated channel recovery only when explicitly requested by the app."""
+    item = next((value for value in active.values() if value["kind"].startswith("network_")), None)
+    if item is None:
+        return {"attempted": False, "check": None, "detail": "주입된 네트워크 장애 없음. 실제 조회로 연결 상태를 확인하세요."}
+    experiment_id = item["id"]
+    if experiment_id in recovery_tasks:
+        raise HTTPException(409, "서버가 이미 복구를 시도하고 있습니다. 잠시 후 다시 확인하세요.")
+    recovery_tasks[experiment_id] = asyncio.current_task()
+    await auto_recover(experiment_id, request, trigger=options.trigger if options else "client_reconnect_button")
+    with db_logger.session_factory() as db:
+        record = db.query(FaultRecoveryCheckRecord).filter_by(experiment_id=experiment_id).order_by(FaultRecoveryCheckRecord.id.desc()).first()
+        check = json.loads(record.result_json) if record else None
+    return {"attempted": True, "experiment_id": experiment_id, "check": check}
+
+
 @router.post("/{experiment_id}/verify")
 async def verify_recovery(experiment_id: str, request: Request):
     item = get_experiment(experiment_id)
@@ -248,7 +317,7 @@ async def retry_recovery(experiment_id: str, request: Request):
     return {"ok": True, "message": "복구 재시도를 시작했습니다."}
 
 
-async def auto_recover(experiment_id: str, request: Request):
+async def auto_recover(experiment_id: str, request: Request, trigger: str = "automatic"):
     item = get_experiment(experiment_id)
     steps = []
     attempts = 0
@@ -272,26 +341,26 @@ async def auto_recover(experiment_id: str, request: Request):
                 finish_recovery(experiment_id, "automatic_verified" if detected else "no_fault_detected")
                 save_check({"experiment_id": experiment_id, "checked_at_ms": now_ms(),
                             "recovered": True, "phase": "recovered", "attempts": attempts,
-                            "method": action, "steps": steps, "scope": "server_simulation",
+                            "method": action, "steps": steps, "scope": "server_simulation", "trigger": trigger,
                             "recovery_reason": "automatic_verified" if detected else "no_fault_detected"})
                 return
             restore_injection(item)
             save_check({"experiment_id": experiment_id, "checked_at_ms": now_ms(),
                         "recovered": False, "phase": "retrying", "attempts": attempts,
-                        "method": action, "steps": list(steps), "scope": "server_simulation"})
+                        "method": action, "steps": list(steps), "scope": "server_simulation", "trigger": trigger})
             if attempt < item["parameters"].get("max_attempts", 3):
                 await asyncio.sleep(1)  # 재시도 간격이며 자동 해제 시간이 아닙니다.
         save_check({"experiment_id": experiment_id, "checked_at_ms": now_ms(),
                     "recovered": False, "phase": "needs_inspection", "attempts": attempts,
                     "method": "재시도 한도 초과: 장애 유지, 원인 점검 필요", "steps": steps,
-                    "scope": "server_simulation"})
+                    "scope": "server_simulation", "trigger": trigger})
     except asyncio.CancelledError:
         raise
     except Exception as exc:
         restore_injection(item)
         save_check({"experiment_id": experiment_id, "checked_at_ms": now_ms(), "recovered": False,
                     "phase": "needs_inspection", "attempts": attempts, "method": "복구 처리 중 오류: " + type(exc).__name__,
-                    "steps": steps, "scope": "server_simulation"})
+                    "steps": steps, "scope": "server_simulation", "trigger": trigger})
     finally:
         recovery_tasks.pop(experiment_id, None)
 
