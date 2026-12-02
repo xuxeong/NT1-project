@@ -87,17 +87,19 @@ async def test_manager_virtual_account_login_vehicle_assignment_and_notification
         )
         assert [v["vin"] for v in app_m1.json()["data"]] == ["X3S1181"]
 
-        # 5. 차량 고장 발생(FAULT_REPORT) 및 목적지 도착(ARRIVED) 시 담당자 연락처로 알림이 기록되는지 검증
+        # 5. 차량 출발(DEPARTED)·고장(FAULT_REPORT)·도착(ARRIVED) 시 담당자 연락처로 알림이 기록되는지 검증
         sim.start_dispatch_coordinate("X3S1181", 36.7297202, 127.4423425, target_name="제1시험동")
         sim.report_fault("X3S1181", 1, "타이어 공기압 경고")
 
         fault_notifs = (
             await client.get("/api/managers/notifications", params={"user_id": "manager1"})
         ).json()["notifications"]
-        assert len(fault_notifs) == 1
-        assert fault_notifs[0]["trigger_type"] == "FAULT_REPORT"
+        assert len(fault_notifs) == 2
+        assert [n["trigger_type"] for n in fault_notifs] == ["FAULT_REPORT", "DEPARTED"]
         assert fault_notifs[0]["contact_phone"] == "010-5555-7777"
         assert "타이어 공기압 경고" in fault_notifs[0]["message"]
+        assert fault_notifs[0]["created_at"].endswith("Z")
+        assert fault_notifs[1]["created_at"].endswith("Z")
 
         # 고장 해제 후 주행 재개 -> 목적지 도착(ARRIVED) 시 도착 알림 발송 확인
         sim.report_fault("X3S1181", 0)
@@ -110,7 +112,106 @@ async def test_manager_virtual_account_login_vehicle_assignment_and_notification
         all_notifs = (
             await client.get("/api/managers/notifications", params={"user_id": "manager1"})
         ).json()["notifications"]
-        assert len(all_notifs) == 2
-        assert all_notifs[0]["trigger_type"] == "ARRIVED"
+        assert len(all_notifs) == 3
+        assert [n["trigger_type"] for n in all_notifs] == ["ARRIVED", "FAULT_REPORT", "DEPARTED"]
         assert "제1시험동" in all_notifs[0]["message"]
         assert all_notifs[0]["contact_phone"] == "010-5555-7777"
+
+
+@pytest.mark.asyncio
+async def test_notification_recipient_selection_sender_and_restart_restore(
+    isolated_simulator_database, monkeypatch
+):
+    sim = VehicleSimulator()
+    monkeypatch.setattr(dispatch_api, "simulator", sim)
+    monkeypatch.setattr(vehicles_api, "simulator", sim)
+    monkeypatch.setattr(neolix_api, "simulator", sim)
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        tok_res = await client.get(
+            "/auth/oauth/token",
+            params={
+                "client_id": "student-mock-app",
+                "client_secret": "student-mock-secret",
+                "grant_type": "client_credentials",
+            },
+        )
+        token = tok_res.json()["access_token"]
+        headers = {"X-From": "student-android"}
+
+        # 1. admin이 1호차를 출발시키며 알림 받을 담당자를 manager1으로 지정
+        disp_res = await client.post(
+            "/api/dispatch",
+            json={
+                "vehicle_id": "X3S1181",
+                "kind": "point",
+                "target_name": "충북대 VILS 시험장",
+                "target_lat": 36.7297202,
+                "target_lng": 127.4423425,
+                "notify_user_id": "manager1",
+                "dispatcher_user_id": "admin",
+            },
+        )
+        assert disp_res.status_code == 200
+
+        # 출발(DEPARTED) 알림은 지정된 manager1에게만 가고, admin에게는 가지 않음. 보낸 사람은 admin.
+        m1_notifs = (
+            await client.get("/api/managers/notifications", params={"user_id": "manager1"})
+        ).json()["notifications"]
+        admin_notifs = (
+            await client.get("/api/managers/notifications", params={"user_id": "admin"})
+        ).json()["notifications"]
+        assert len(m1_notifs) == 1
+        assert m1_notifs[0]["trigger_type"] == "DEPARTED"
+        assert m1_notifs[0]["sender"] == {
+            "user_id": "admin",
+            "name": "최총괄 (전체 관제)",
+            "phone": "010-9999-0000",
+        }
+        assert m1_notifs[0]["created_at"].endswith("Z")
+        assert admin_notifs == []
+
+        # 2. manager1이 고장 신고(reporter_user_id="manager1") -> 1호차 담당자 전원(manager1, admin)에게 발송 + sender=manager1
+        fault_res = await client.post(
+            "/mock/vehicles/X3S1181/fault",
+            params=_auth_params(token),
+            headers=headers,
+            json={"faultStatus": 1, "reason": "센서 이상 감지", "reporter_user_id": "manager1"},
+        )
+        assert fault_res.status_code == 200
+
+        admin_notifs = (
+            await client.get("/api/managers/notifications", params={"user_id": "admin"})
+        ).json()["notifications"]
+        assert len(admin_notifs) == 1
+        assert admin_notifs[0]["trigger_type"] == "FAULT_REPORT"
+        assert admin_notifs[0]["sender"] == {
+            "user_id": "manager1",
+            "name": "김관제 (1호차 담당)",
+            "phone": "010-1111-2222",
+        }
+
+        # 3. 서버 재시작 모사 후 고장 해제·재개·도착 시에도 처음 지정한 notify_user_id(manager1)와 sender(admin)가 보존되는지 검증
+        restarted_sim = VehicleSimulator()
+        isolated_simulator_database.restore_or_seed_simulator(restarted_sim)
+        restored_task = restarted_sim.get_vehicle("X3S1181").task
+        assert restored_task is not None
+        assert restored_task.notify_user_id == "manager1"
+        assert restored_task.dispatcher_user_id == "admin"
+
+        restarted_sim.report_fault("X3S1181", 0)
+        restarted_sim.resume("X3S1181")
+        for _ in range(1000):
+            restarted_sim.tick_one_second()
+            if restarted_sim.get_vehicle("X3S1181").task_status == "completed":
+                break
+
+        m1_after = (
+            await client.get("/api/managers/notifications", params={"user_id": "manager1"})
+        ).json()["notifications"]
+        admin_after = (
+            await client.get("/api/managers/notifications", params={"user_id": "admin"})
+        ).json()["notifications"]
+        assert [n["trigger_type"] for n in m1_after] == ["ARRIVED", "FAULT_REPORT", "DEPARTED"]
+        assert m1_after[0]["sender"]["user_id"] == "admin"
+        assert [n["trigger_type"] for n in admin_after] == ["FAULT_REPORT"]
