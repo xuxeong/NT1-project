@@ -145,3 +145,23 @@
      * 담당자 로그인(`POST /api/managers/login`), 계정 목록·상세 조회(`GET /api/managers`, `GET /api/managers/{user_id}`), 담당자 연락처·할당 차량 수정(`PATCH /api/managers/{user_id}/contact`) API 추가.
      * `GET /openapi-server/slvapi/getVehicleList?userId=...` 및 `GET /api/vehicles?user_id=...` 호출 시 `userId`가 생략되면 기존 1차 연동과 동일하게 전체 차량을 반환하고, 로그인한 담당자 `userId`가 전달되면 해당 계정에 할당된 차량만 필터링하여 반환하도록 하위 호환 연동.
      * 차량 목적지 도착(`ARRIVED`) 및 고장 신고(`FAULT_REPORT`) 발생 시 해당 차량 담당자의 연락처(`phone`)로 알림을 자동 발송·기록하는 `ManagerNotificationRecord`(`manager_notifications`) 및 알림 이력 조회 API(`GET /api/managers/notifications`) 구현 (전체 **53개 pytest 100% 통과**).
+
+---
+
+## [2026-12-02] 앱팀 연동 요청사항 반영: 출발(DEPARTED) 알림, 알림 수신자·발신자(sender) 지정 및 UTC 시각 보장
+
+* **담당 역할**: 앱팀 1차 연동 피드백(`TODO(서버팀 요청)`) 해소 및 담당자 알림 DB·API 확장
+* **주요 작업 내용**:
+
+  1. **배차 알림 수신자·발신자 DB 확장 및 비파괴적 마이그레이션 (`app/db/models.py`, `app/db/database.py`, `app/db/repository.py`)**:
+     * `mission_logs` 테이블에 `notify_user_id`(알림 받을 담당자), `dispatcher_user_id`(운행시킨 사람) 컬럼을 추가하고, `manager_notifications` 테이블에 `sender_user_id`, `sender_name`, `sender_phone` 컬럼을 추가.
+     * 기존 SQLite/PostgreSQL DB 파일과 호환되도록 `init_db()`에 비파괴적 `ALTER TABLE ... ADD COLUMN` 자동 확장 적용.
+     * 알림 조회 응답(`GET /api/managers/notifications`)에 `sender` 객체(`user_id`, `name`, `phone`)를 포함하고, `created_at`을 SQLite에서도 타임존 누락 없이 항상 ISO UTC(`Z`) 문자열로 직렬화하도록 통일(`_to_utc_iso`).
+
+  2. **출발(`DEPARTED`) 알림 추가 및 배차·고장 신고 담당자 연동 (`app/models/dispatch.py`, `app/models/vehicle.py`, `app/simulator/vehicle_sim.py`, `app/api/dispatch.py`, `app/api/neolix.py`)**:
+     * `POST /api/dispatch`에 선택 필드 `notify_user_id`, `dispatcher_user_id`를 추가하여 배차 시작 시 `DEPARTED`(출발) 알림을 기록하고, 출발·도착 알림은 지정된 담당자에게만 발송되도록 구현 (미지정 시 기존과 동일하게 차량 담당자 전원 발송으로 하위 호환 유지).
+     * `POST /mock/vehicles/{vin}/fault`에 선택 필드 `reporter_user_id`(`reporterUserId` 호환)를 추가하여 고장 신고 시 차량 담당자 전원에게 신고자 정보(`sender`)가 포함된 `FAULT_REPORT` 알림이 발송되도록 연동.
+     * 서버 재시작 이어받기(`restore_or_seed_simulator`) 시에도 진행 중 작업의 `notify_user_id`, `dispatcher_user_id`가 복원되어 도착 시 지정된 담당자에게 정확히 알림이 발송되도록 처리.
+
+  3. **자동화 테스트 검증 (`tests/test_manager_auth.py`)**:
+     * 출발(`DEPARTED`)·고장(`FAULT_REPORT`)·도착(`ARRIVED`) 3단계 알림 흐름, 수신자 지정(`admin` → `manager1`) 격리, 고장 신고 전원 발송 + `sender` 정보, UTC `Z` 표기 및 서버 재시작 후 알림 수신자 보존 검증 테스트 추가 (전체 **100개 pytest 100% 통과**).
