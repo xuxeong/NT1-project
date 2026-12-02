@@ -109,18 +109,20 @@ export async function sendVehicleAction(vehicle: Vehicle, action: VehicleAction)
 
 /**
  * 고장 신고 (사유는 선택). 접수되면 주행 중이던 차량은 서버가 즉시 일시정지하고,
- * 그 차량 담당자들에게 고장 알림(FAULT_REPORT)을 남깁니다.
- *
- * reporterUserId(신고한 사람)는 서버 신고 요청에 칸이 없어 보내지 않습니다.
- * TODO(서버팀 요청): 신고한 사람을 받아서 알림의 '보낸 사람'으로 내려 주세요.
+ * 그 차량 담당자들에게 고장 알림(FAULT_REPORT)과 보낸 사람(신고자) 정보를 남깁니다.
  */
 export async function sendVehicleFaultReport(
   vehicle: Vehicle,
   reason: string | null,
-  _reporterUserId?: string,
+  reporterUserId?: string,
 ): Promise<Vehicle> {
+  const reporter = reporterUserId?.trim();
   await signedPost(`/mock/vehicles/${encodeURIComponent(vehicle.vin)}/fault`, {
-    body: reason ? { faultStatus: 1, reason } : { faultStatus: 1 },
+    body: {
+      faultStatus: 1,
+      ...(reason ? { reason } : {}),
+      ...(reporter ? { reporter_user_id: reporter } : {}),
+    },
   });
   return (await fetchVehicle(vehicle.vin)) ?? vehicle;
 }
