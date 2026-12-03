@@ -24,22 +24,23 @@
 | **Framework** | FastAPI, Uvicorn | 고성능 비동기 REST API 및 OpenAPI 스펙 생성 |
 | **Concurrency** | asyncio | 초당 1회(1Hz) 백그라운드 가상 주행 물리 루프 |
 | **Data Validation** | Pydantic v2 | 차량 상태 및 배차 요청/응답 데이터 모델링 |
-| **Database** | PostgreSQL, SQLAlchemy | (연동 준비 완료) 차량 상태 이력 및 작업 로그 적재 |
-| **Testing** | pytest, httpx | API 단위 및 비동기 E2E 테스트 |
+| **Database** | PostgreSQL 15, SQLite, SQLAlchemy 2.0 | 차량 상태·배차·이벤트·담당자·알림·AOI·POI·장애 이력 영구 적재 및 재시작 복원 (10개 테이블) |
+| **Testing** | pytest, httpx | API 단위 및 비동기 E2E 테스트 (101개 통과) |
 | **Container** | Docker, Docker Compose | 서버 및 데이터베이스 원클릭 실행 환경 |
 
 ---
 
 ## 👥 담당 역할
 
-* **가상 차량 물리 시뮬레이션 엔진 & 관제 대시보드**: 최수정
-  * `app/simulator/vehicle_sim.py`: Haversine 구면 거리 계산, 시간당 선형 보간(Interpolation), 도착 감지, 배터리 소모 모델
-  * `app/simulator/c_track_data.py`: 충북대 C-Track 기준 가상 차량(`X3S1181`, `X3S1182`) 초기 상태 모듈화
-  * `app/templates/dashboard.html`: Leaflet.js & OpenStreetMap 기반 실시간 지도 관제 대시보드
-* **Mock 서버 정식 API·인증 연동 & 도로망 경로 탐색**: 한승규
-  * `app/api/neolix.py`: NT1 제공 정식 Neolix API(`/openapi-server/slvapi/*`), OAuth 토큰 및 SHA-1 서명 검증, Mock 일시정지/재개 확장 API
+* **가상 차량 물리 시뮬레이션 엔진, DB 영속성, AOI/POI, 담당자 로그인·알림 & 관제 대시보드**: 최수정
+  * `app/simulator/vehicle_sim.py`: Haversine 구면 거리 계산, 1Hz 선형 보간, 동적 방위각(`gnssHead`)·배터리·진행률(`progress_percent`) 연산
+  * `app/db/`: SQLAlchemy 2.0 ORM 영구 적재, 시뮬레이터 비침투형 후크(`attach_simulator_hooks`), 서버 재시작 상태 이어받기(`restore_or_seed_simulator`) 및 초기 리셋(`POST /api/vehicles/reset`)
+  * `app/api/routes.py`, `app/api/managers.py`: AOI 폴리곤·도로 스냅 POI 생성/삭제, 담당자 가상 계정 DB 로그인·할당 차량 필터링·출발/도착/고장 알림(`sender` 포함)
+  * `app/main.py`, `app/templates/dashboard.html`: 앱용 OSM 지도 타일 캐시·중계(`/tiles/{z}/{x}/{y}.png`) 및 Leaflet 실시간 관제 대시보드(AOI 반경/직접 그리기·Pin POI·초기 리셋 확인창)
+* **Mock 서버 정식 API·인증 연동, 도로망 경로 탐색 & 장애 주입/복구**: 한승규
+  * `app/api/neolix.py`: NT1 제공 정식 Neolix API(`/openapi-server/slvapi/*`), OAuth 토큰 및 SHA-1 서명 검증, 제어 일관성 보완 및 Mock 일시정지/재개 확장 API
   * `app/simulator/road_network.py`: C-Track OSM 도로망(`c_track_roads.json`) 선분 투영 및 일방통행 최단경로 계산
-  * `app/api/dispatch.py`: 지도 중앙 핀 목적지 경로 미리보기(`/api/dispatch/preview`) 및 좌표 배차(`/api/dispatch`)
+  * `app/api/dispatch.py`, `app/api/faults.py`: 지도 중앙 핀 경로 미리보기·좌표 배차·잔여 경로 복원, 완료 작업·도착 시각 보존, 통합 이력 조회 및 4종 장애 주입·조건 기반 복구 시스템
 
 ---
 
@@ -85,37 +86,42 @@ docker-compose up -d --build
 | Method | Endpoint | 설명 |
 |---|---|---|
 | `GET` | `/auth/oauth/token` | App Key(`client_id`) & Secret(`client_secret`) 검증 후 시험용 토큰 발급 |
-| `GET` | `/openapi-server/slvapi/getVehicleList` | 사용자 소속 가상 차량 목록 조회 (`X3S1181`, `X3S1182`) |
-| `POST` | `/openapi-server/slvapi/getVehicleInfo` | 특정 차량 실시간 위치, 속도, 기어, 배터리, 주행모드 조회 (`vin` Query) |
+| `GET` | `/openapi-server/slvapi/getVehicleList` | 가상 차량 목록 조회 (`userId` 생략 시 전체, 전달 시 해당 담당자에게 할당된 차량만 필터링) |
+| `POST` | `/openapi-server/slvapi/getVehicleInfo` | 특정 차량 실시간 위치, 방위각(`gnssHead`), 속도, 기어, 배터리, 잔여 주행거리(`mile`) 조회 (`vin` Query) |
 | `POST` | `/openapi-server/slvapi/batchGetVehicleList` | 다수 차량 상태, 가용 여부(`vehicleAvailable`), 고장 상태(`faultStatus`) 일괄 조회 |
 | `POST` | `/openapi-server/slvapi/getCurrentMission` | 현재 작업(배차) 상태 조회 (`1`: 주행 중, `2`: 일시정지, `3`: 완료, `4`: 취소) |
 | `POST` | `/openapi-server/slvapi/getPlanningRoute` | 현재 배차된 작업의 전체 계획 경로(`routePath` 좌표 배열 및 `route` 문자열) 조회 |
 | `POST` | `/openapi-server/slvapi/vehicleCancel` | 정차 상태의 현재 작업 취소 (`vin` Query) |
 | `POST` | `/openapi-server/slvapi/powerOnOff` | 가상 차량 전원 켜기(`handleType=1`) / 끄기(`handleType=2`) |
-| `POST` | `/openapi-server/slvapi/listStationByVin/v1` | 차량별 고정 지점 목록 조회 (`Vin` Query, 현재 좌표 배차 사용으로 빈 배열 반환) |
-| `POST` | `/openapi-server/slvapi/vehicleStart/v1` | 고정 정류장 ID 기반 배차 요청 (호환용) |
+| `POST` | `/openapi-server/slvapi/listStationByVin/v1` | 차량별 등록된 POI(거점 지점) 목록 조회 (`Vin` Query, 초기 빈 배열·등록 시 즉시 반영) |
+| `POST` | `/openapi-server/slvapi/vehicleStart/v1` | 정류장 ID 기반 배차 요청 (호환용) |
 | `POST` | `/mock/vehicles/{vin}/pause` | **[Mock 확장]** 주행 중인 작업 일시정지 |
 | `POST` | `/mock/vehicles/{vin}/resume` | **[Mock 확장]** 일시정지된 작업 주행 재개 |
-| `POST` | `/mock/vehicles/{vin}/fault` | **[Mock 확장]** 차량 고장 신고 접수(`faultStatus=1`) 및 해제(`0`) |
+| `POST` | `/mock/vehicles/{vin}/fault` | **[Mock 확장]** 차량 고장 신고 접수(`faultStatus=1`, 선택 `reason`·`reporter_user_id`) 및 해제(`0`) |
 
 ### 2) 지도 좌표 배차 & 관제 대시보드 API (`app/api/`)
 
 | Method | Endpoint | 설명 |
 |---|---|---|
-| `GET` | `/api/dispatch/{id}/route` | 현재 작업의 확정 경로 조회. 서버 재시작 후 복원된 좌표 작업 포함 |
+| `GET` | `/api/dispatch/{id}/route` | 현재 작업의 잔여 경로(`path`) 및 전체 확정 경로(`full_path`) 조회 |
 | `POST` | `/api/dispatch/preview` | 지도 선택 좌표의 C-Track 도로 선분 보정(Projection) 및 최단경로 미리보기 계산 |
-| `POST` | `/api/dispatch` | 지도에서 선택한 목적지 좌표(`target_lat`, `target_lng`)로 배차 확정 및 주행 시작 |
+| `POST` | `/api/dispatch` | 지도 목적지 좌표 배차 확정 (선택 `target_name`, `notify_user_id`, `dispatcher_user_id` 지원) |
 | `POST` | `/api/dispatch/{id}/pause` | 관제 대시보드용 주행 일시정지 |
 | `POST` | `/api/dispatch/{id}/resume` | 관제 대시보드용 주행 재개 |
 | `POST` | `/api/dispatch/{id}/stop` | 관제 대시보드용 비상 정차 및 배차 취소 (`getCurrentMission`에 취소 `4`로 반영) |
-| `GET` | `/api/vehicles` | 전체 가상 차량 상세 상태(센서 및 N3/X3 제원 포함) 조회 |
+| `GET` | `/api/vehicles` | 가상 차량 상세 상태(센서·제원·작업 포함) 조회 (`user_id` 선택 필터 지원) |
 | `GET` | `/api/vehicles/{id}` | 특정 차량 상세 상태 조회 |
-| `POST` | `/api/vehicles/{id}/control` | 차량 하드웨어 상태 제어 (전원, 도어, 조명) |
+| `POST` | `/api/vehicles/{id}/control` | 차량 전원 제어 (`{"power": true \| false}`, 제외 기능인 도어·조명은 미지원) |
 | `GET` | `/api/roads` | C-Track OSM 세부 도로망(`c_track_roads.json`) 렌더링용 좌표 조회 |
+| `GET` / `POST` / `DELETE` | `/api/aois` (`/api/aois/{id}`) | C-Track AOI(운행 구역 폴리곤) 목록 조회·반경/다각형 생성·삭제 (DB 영구 저장) |
+| `GET` / `POST` / `DELETE` | `/api/stops` (`/api/stops/{id}`) | Pin 기반 도로 보정 POI(거점 지점) 목록 조회·등록·삭제 (DB 영구 저장) |
+| `POST` | `/api/managers/login` | DB 사전 적재 가상 담당자 계정 로그인 (`manager1`, `manager2`, `admin` / 비번 `1234`) |
+| `GET` / `PATCH` | `/api/managers` (`/api/managers/{id}/contact`) | 담당자 목록·상세 조회 및 연락처·할당 차량·담당 AOI 수정 |
+| `GET` | `/api/managers/notifications` | 출발(`DEPARTED`)·도착(`ARRIVED`)·고장(`FAULT_REPORT`) 알림 이력 조회 (`sender`·UTC `Z` 포함) |
 | `GET` | `/api/vehicles/history` | 차량 최신 저장 상태·배차별 이벤트 통합 조회 |
 | `GET` | `/api/vehicles/history/missions` | DB에 영구 적재된 전체 또는 차량별 배차 작업(Mission) 이력 조회 |
 | `GET` | `/api/vehicles/history/events` | DB에 영구 적재된 차량 상태·제어·고장 이벤트 감사 로그 조회 |
-| `POST` | `/api/vehicles/reset` | 시뮬레이터 및 DB 차량·작업 상태를 초기 출발 상태로 리셋 |
+| `POST` | `/api/vehicles/reset` | 시뮬레이터 및 DB 차량·작업·추가 AOI/POI 상태를 초기 출발 상태로 리셋 |
 | `GET` | `/tiles/{z}/{x}/{y}.png` | 모바일 앱(`react-native-maps`)용 OpenStreetMap 지도 타일 캐시·중계(Proxy) |
 | `GET` | `/api/health` | 서버 상태 및 운행 중인 차량/작업 수 확인 |
 | `WS` | `/ws/telemetry` | 초당 1회(1Hz) 실시간 텔레메트리 스트림 (WebSocket) |
@@ -280,6 +286,36 @@ GPS는 실제 주행·경로 계산·DB 저장 좌표를 바꾸지 않습니다.
 
 ### 검증
 
-- 최신 전체 pytest 99개, 앱 타입 검사, 실제 앱 HTTP 기존 연동 26개 통과.
+- 최신 전체 pytest 101개, 앱 타입 검사, 실제 앱 HTTP 기존 연동 26개 통과.
 - `node tests/app_connection_checks.cjs`: 실제 앱 코드에 모의 React·네이티브 서비스와 제어 시계를 연결해 5초 자동 시도·수동 우선·중복 방지·실패 유지·실측 지연 갱신 11개 통과. `app/node_modules`의 기존 TypeScript를 사용합니다.
 - 이전 앱 버전에서 Android 에뮬레이터의 503·3초/10초 지연·Wi-Fi/데이터 단절과 복구, 단절 중 도착한 작업·알림의 동기화를 확인했습니다. 최신 단계·5초 자동 시도·실측 통신 표시의 네이티브 화면 재검증, iOS·실기기·대시보드 실제 브라우저 렌더링은 남아 있습니다.
+
+---
+
+## AOI(운행 구역) · POI(거점 지점) 관리 및 DB 재시작 복원
+
+관제 대시보드(`/dashboard`)와 REST API(`/api/aois`, `/api/stops`)를 통해 C-Track 내 운행 구역(AOI) 폴리곤과 도로 보정 거점 지점(POI)을 생성·관리할 수 있습니다.
+
+- **AOI 생성 (`POST /api/aois`)**: 기본 구역 `MOCK_AOI_01` (`C-Track 오창`) 외에, 중심 좌표·반경(`40~400m`) 기반 또는 지도에서 직접 클릭한 다각형 꼭짓점 좌표 배열(`polygon`)로 신규 AOI를 생성합니다. 기본 `MOCK_AOI_01`은 삭제 시 `409`로 보호됩니다.
+- **Pin 기반 도로 스냅 POI 등록 (`POST /api/stops`)**: 선택한 좌표를 가장 가까운 C-Track 도로 선분 위로 자동 보정(`snap_to_road`)하여 POI(`s1`, `s2`...)로 등록합니다. 초기 시작 시에는 빈 배열(`[]`)을 유지하며, 등록된 POI는 학생 앱 지점 조회 API(`POST /openapi-server/slvapi/listStationByVin/v1`) 및 좌표 배차(`target_name`)와 연동됩니다.
+- **DB 영구 적재 및 재시작 복원**: 생성·삭제된 AOI(`aoi_regions`)와 POI(`poi_stops`)는 DB에 즉시 저장되어 서버 재시작 시 `restore_or_seed_simulator()`로 자동 복원됩니다. 상단 `🔄 초기 리셋`(`POST /api/vehicles/reset`, 실행 전 `confirm` 확인 팝업 표시) 호출 시 초기 상태로 되돌릴 수 있습니다.
+
+---
+
+## 담당자 가상 계정 로그인 · 차량 할당 · 출발/도착/고장 알림
+
+11/27 멘토링 요구사항에 따라 회원가입 없이 서버 DB(`manager_accounts`)에 사전 적재되는 가상 담당자 계정으로 로그인하고, 계정별 할당 차량 필터링 및 연락처 알림을 제공합니다.
+
+### 사전 적재 가상 계정 (기본 비밀번호: `1234`)
+
+| `user_id` | 이름 | 연락처 (`phone`) | 담당 AOI | 할당 차량 (`assigned_vehicle_ids`) |
+|---|---|---|---|---|
+| `manager1` | 김관제 (1호차 담당) | `010-1111-2222` | `C-Track 오창` | `["X3S1181"]` |
+| `manager2` | 이순찰 (2호차 담당) | `010-3333-4444` | `C-Track 오창` | `["X3S1182"]` |
+| `admin` | 최총괄 (전체 관제) | `010-9999-0000` | `C-Track 오창` | `["X3S1181", "X3S1182"]` |
+
+### 알림 발송 및 조회 규칙 (`manager_notifications`)
+
+- **출발(`DEPARTED`) · 도착(`ARRIVED`) 알림**: `POST /api/dispatch` 호출 시 선택 필드 `notify_user_id`(알림 받을 담당자)와 `dispatcher_user_id`(운행시킨 사람)를 전달하면 지정한 담당자 1명에게만 출발·도착 알림이 발송되고, 생략하면 해당 차량 담당자 전원에게 발송됩니다(하위 호환). 두 필드는 `mission_logs`에 함께 저장되어 서버 재시작 후 도착 시에도 유지됩니다.
+- **고장 신고(`FAULT_REPORT`) 알림**: `POST /mock/vehicles/{vin}/fault` 호출 시 선택 필드 `reporter_user_id`(또는 `reporterUserId`)를 전달하면 해당 차량 담당자 전원에게 신고자 정보가 포함된 긴급 알림이 발송됩니다.
+- **응답 형식 (`GET /api/managers/notifications`)**: 각 알림은 `sender: { user_id, name, phone } | null`과 타임존이 명시된 ISO UTC 시각(`created_at`, `...Z`)을 포함합니다. 기존 DB 파일에는 서버 초기화(`init_db`) 시 누락 컬럼을 비파괴적으로 자동 추가합니다.
