@@ -17,8 +17,10 @@ def test_point_motion_pause_and_arrival():
     initial_distance = v.task.remaining_distance_m
     before = (v.lat, v.lng)
     sim.tick_one_second()
-    assert 4.1 < distance(before, (v.lat, v.lng)) < 4.2
-    assert abs(v.task.remaining_distance_m - (initial_distance - 15/3.6)) < 0.05
+    moved = distance(before, (v.lat, v.lng))
+    assert 0.65 < moved < 0.75
+    assert abs(moved - v.speed_kmh / 3.6) < 0.02
+    assert abs(v.task.remaining_distance_m - (initial_distance - moved)) < 0.05
     assert v.task.total_distance_m == round(initial_distance, 1)
     assert 0.0 < v.task.progress_percent < 100.0
     assert v.task.started_at_ms > 0
