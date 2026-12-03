@@ -33,7 +33,7 @@ flowchart TB
         end
 
         subgraph SimEngine ["3. 가상 차량 물리 시뮬레이터 (Server-Internal Model)"]
-            SimLoop["asyncio 1Hz 시뮬레이션 루프<br/>(15km/h = 초당 4.16m 도로 선분 보간 주행)"]
+            SimLoop["asyncio 1Hz 시뮬레이션 루프<br/>(출발 가속·커브/도착 감속 가변 속도, 최고 15km/h)"]
             RoadNet["C-Track OSM 도로망 엔진 (road_network.py)<br/>• 도로 선분 최근접 투영 (snap_to_road)<br/>• 일방통행 준수 다익스트라 최단경로 탐색"]
             Physics["차량 상태·물리·장애 연산 엔진<br/>• Haversine 거리·배터리(-0.015%/s)·RTT 지터<br/>• 통신 지연/단절·GPS 오차·센서 장애 주입 및 자동 복구"]
         end
@@ -77,7 +77,7 @@ NT1-project/
 │   └── README.md               # 앱 실행(Expo Go / 에뮬레이터) 및 서버 연동 가이드
 ├── server/                     # [서버팀] FastAPI 기반 Mock 관제 서버 & C-Track 가상 주행 시뮬레이터
 │   ├── app/                    # 서버 소스코드 (시뮬레이터, REST API, DB ORM, 대시보드)
-│   ├── tests/                  # 비동기 E2E·장애·영속성 자동화 테스트 (pytest 101개 + 앱 연동 체크)
+│   ├── tests/                  # 비동기 E2E·장애·영속성 자동화 테스트 (pytest 104개 + 앱 연동 체크)
 │   ├── Dockerfile              # 서버 도커 빌드 파일
 │   ├── docker-compose.yml      # FastAPI + PostgreSQL 15 실행 환경
 │   └── README.md               # 서버 실행, API 명세 요약 및 대시보드 사용 설명서
