@@ -1,7 +1,7 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useRef, useState } from 'react';
-import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import MapView, { Marker, Polyline, type Region } from 'react-native-maps';
+import { useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import MapView, { Polyline, type Region } from 'react-native-maps';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ErrorState } from '@/components/ErrorState';
@@ -13,13 +13,12 @@ import {
   DiamondIcon,
   PersonIcon,
   Pin20Icon,
-  VehicleMarkerIcon,
   WarningIcon,
 } from '@/components/icons';
 import { ManagerPickerSheet } from '@/components/ManagerPickerSheet';
 import { OsmMap } from '@/components/OsmMap';
-import { StatusChip } from '@/components/StatusChip';
 import { TextField } from '@/components/TextField';
+import { VehicleMarker } from '@/components/VehicleMarker';
 import { useAsync } from '@/hooks/useAsync';
 import {
   ApiError,
@@ -34,23 +33,23 @@ import { useToast } from '@/store/toast';
 import { colors, radius, typography } from '@/theme';
 import type { DispatchPreview } from '@/types/dispatch';
 import type { LatLng, Vehicle } from '@/types/vehicle';
-import { FloatingButton, OutlineButton, PrimaryButton, StatCell, StatDivider } from '@/ui';
+import { FloatingButton, PrimaryButton, StatCell, StatDivider } from '@/ui';
 import { minutesToDrive, VEHICLE_SPEED_KMH } from '@/constants/vehicle';
 import { splitDistance } from '@/utils/format';
-import { haversineMeters, regionAround, toMapCoords } from '@/utils/geo';
-import { getVehicleStatus } from '@/utils/vehicleStatus';
-
-const vehicleImage = require('../../../assets/images/vehicle-n3-card.png');
+import { haversineMeters, toMapCoords } from '@/utils/geo';
 
 const DEFAULT_TARGET_NAME = '지도에서 선택한 목적지';
 const MAP_DELTA = 0.004;
 /** 차량과 이보다 가까운 곳은 목적지로 고를 수 없습니다 (지도를 움직이지 않고 바로 설정하는 경우 등) */
 const MIN_DISPATCH_DISTANCE_M = 10;
+/** 지도가 멈춘 뒤 이만큼 기다렸다가 경로를 묻습니다 (손을 떼자마자 또 움직이는 경우 요청을 아끼기 위해) */
+const PREVIEW_DEBOUNCE_MS = 300;
 
 /**
  * 목적지 선택 (Figma: 목적지 선택 · 지도 이동 중 / 위치 고정 / 경로 미리보기 / 담당자 선택 / 경로 찾기 실패).
- * 1. 지도를 움직여 가운데 핀으로 목적지를 고르고 '이 위치로 설정'
- * 2. 서버가 도로 위로 맞춘 목적지와 경로를 보여 주면, 이름·알림 받을 담당자를 정하고 '출발'
+ * 한 화면에서 진행합니다 (서버 대시보드처럼):
+ * - 지도를 움직여 가운데 핀으로 목적지를 고르면, 지도가 멈출 때마다 그 위치까지의 경로(파란 대시 선)·거리·예상 소요를 바로 보여 줍니다.
+ * - 같은 시트에서 목적지 이름·알림 받을 담당자를 정하고 '출발'.
  *
  * 서버(Mock 서버)와 통신합니다 (api/dispatch.ts): 미리보기 POST /api/dispatch/preview, 출발 POST /api/dispatch.
  * 서버 없이 화면만 볼 때는 app/.env.local에 EXPO_PUBLIC_USE_MOCK=1.
@@ -89,14 +88,16 @@ function DispatchContent({ vehicle }: { vehicle: Vehicle }) {
   const { showToast } = useToast();
   const mapRef = useRef<MapView>(null);
 
-  // ── 1단계: 가운데 핀으로 위치 고르기 ──
+  // ── 가운데 핀 위치 ──
   const [center, setCenter] = useState<LatLng>(vehicle.position);
   const [moving, setMoving] = useState(false);
-  const [routeNotFound, setRouteNotFound] = useState(false);
-  const [previewing, setPreviewing] = useState(false);
 
-  // ── 2단계: 경로 미리보기 + 이름·담당자 ──
+  // ── 경로 미리보기: 지도를 멈출 때마다 자동으로 다시 받습니다 ──
   const [preview, setPreview] = useState<DispatchPreview | null>(null);
+  const [previewState, setPreviewState] = useState<'idle' | 'loading' | 'ok' | 'notFound' | 'error'>('idle');
+  const previewRequest = useRef(0);
+
+  // ── 출발 정보 ──
   const [targetName, setTargetName] = useState('');
   /** 사용자가 고른 담당자. 고르기 전이면 null → 기본값(defaultNotifyId) */
   const [pickedNotifyId, setPickedNotifyId] = useState<string | null>(null);
@@ -110,42 +111,46 @@ function DispatchContent({ vehicle }: { vehicle: Vehicle }) {
   const notifyUserId = pickedNotifyId ?? defaultNotifyId;
   const notifyManager = managers?.find((m) => m.userId === notifyUserId);
 
+  const tooClose = haversineMeters(center, vehicle.position) < MIN_DISPATCH_DISTANCE_M;
+
   const onRegionChange = () => {
-    if (preview) return;
+    if (moving) return;
     setMoving(true);
-    setRouteNotFound(false);
+    // 지도를 움직이기 시작하면 이전 경로는 핀과 맞지 않으므로 지웁니다.
+    previewRequest.current += 1;
+    setPreview(null);
+    setPreviewState('idle');
   };
   const onRegionChangeComplete = (region: Region) => {
-    if (preview) return;
     setCenter({ lat: region.latitude, lng: region.longitude });
     setMoving(false);
   };
 
+  // 지도가 멈추면(잠깐 기다렸다가) 그 위치까지의 경로를 서버에 물어봅니다 (서버 대시보드와 같은 방식).
+  // 늦게 도착한 이전 위치의 응답은 버립니다.
+  useEffect(() => {
+    if (moving || tooClose) return;
+    const id = ++previewRequest.current;
+    setPreviewState('loading');
+    const timer = setTimeout(() => {
+      previewDispatch(vehicle, center)
+        .then((result) => {
+          if (id !== previewRequest.current) return;
+          setPreview(result);
+          setPreviewState('ok');
+        })
+        .catch((e: unknown) => {
+          if (id !== previewRequest.current) return;
+          setPreview(null);
+          // 서버 422: 도로망 밖이라 경로를 찾을 수 없음
+          setPreviewState(e instanceof ApiError && e.kind === 'invalid' ? 'notFound' : 'error');
+        });
+    }, PREVIEW_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [center, moving, tooClose, vehicle]);
+
   const moveTo = (p: LatLng) =>
     mapRef.current?.animateToRegion({ latitude: p.lat, longitude: p.lng, latitudeDelta: MAP_DELTA, longitudeDelta: MAP_DELTA });
-
-  /** '이 위치로 설정': 서버에 도로 보정·경로를 물어봅니다 */
-  const requestPreview = async () => {
-    setPreviewing(true);
-    try {
-      const result = await previewDispatch(vehicle, center);
-      setPreview(result);
-      mapRef.current?.animateToRegion(regionAround(result.path));
-    } catch (e) {
-      // 서버 422: 도로망 밖이라 경로를 찾을 수 없음
-      if (e instanceof ApiError && e.kind === 'invalid') setRouteNotFound(true);
-      else showToast(userMessage(e));
-    } finally {
-      setPreviewing(false);
-    }
-  };
-
-  /** '다시 선택': 1단계로 돌아가 방금 목적지에서 다시 고릅니다 */
-  const reselect = () => {
-    const target = preview?.target;
-    setPreview(null);
-    if (target) moveTo(target);
-  };
 
   /** '출발': 배차 요청 후 차량 상세로 돌아갑니다 */
   const depart = async () => {
@@ -162,10 +167,39 @@ function DispatchContent({ vehicle }: { vehicle: Vehicle }) {
     }
   };
 
-  const status = getVehicleStatus(vehicle);
-  const tooClose = haversineMeters(center, vehicle.position) < MIN_DISPATCH_DISTANCE_M;
-  const minutes = preview ? minutesToDrive(preview.distanceM) : 0;
-  const [distValue, distUnit] = splitDistance(preview?.distanceM ?? 0);
+  const ready = previewState === 'ok' && preview !== null && !moving;
+  const minutes = ready ? minutesToDrive(preview.distanceM) : 0;
+  const [distValue, distUnit] = ready ? splitDistance(preview.distanceM) : ['–', undefined];
+
+  // 선택한 위치 줄: 지도를 움직이는 중 / 차량 위치 / 경로 찾는 중 / 경로 없음 / 실패 / 준비됨
+  let place: React.ReactNode;
+  if (moving) {
+    place = <PlaceRow caption="선택한 위치" title="위치를 맞추는 중…" sub="지도를 멈추면 경로가 바로 보여요" muted />;
+  } else if (tooClose) {
+    place = <PlaceRow caption="선택한 위치" title="지금 차량이 있는 곳이에요" sub="지도를 움직여 목적지에 핀을 맞춰 주세요" muted />;
+  } else if (previewState === 'notFound') {
+    place = (
+      <PlaceRow tone="danger" caption="경로를 찾을 수 없어요" title="이 위치까지 갈 수 있는 도로가 없어요" sub="도로와 가까운 곳으로 핀을 옮겨 주세요" />
+    );
+  } else if (previewState === 'error') {
+    place = (
+      <PlaceRow tone="danger" caption="경로를 불러오지 못했어요" title="서버에 연결할 수 없어요" sub="지도를 조금 움직이면 다시 시도해요" />
+    );
+  } else if (!ready) {
+    place = <PlaceRow caption="선택한 위치" title="경로를 찾는 중…" sub={formatCoord(center)} muted />;
+  } else {
+    place = (
+      <PlaceRow
+        caption="선택한 위치"
+        title="지도에서 선택한 위치"
+        sub={
+          preview.snapDistanceM >= 1
+            ? `도로 위 가장 가까운 곳(${Math.round(preview.snapDistanceM)}m)으로 맞췄어요`
+            : formatCoord(preview.target)
+        }
+      />
+    );
+  }
 
   return (
     <>
@@ -184,52 +218,41 @@ function DispatchContent({ vehicle }: { vehicle: Vehicle }) {
           onRegionChange={onRegionChange}
           onRegionChangeComplete={onRegionChangeComplete}
         >
-          {preview && (
+          {ready && (
             <>
-              {/* 미리보기 경로: 흰 테두리 + 파란 선 */}
+              {/* 미리보기 경로: 흰 테두리 + 파란 대시 선 */}
               <Polyline coordinates={toMapCoords(preview.path)} strokeColor={colors.sheet} strokeWidth={9} />
-              <Polyline coordinates={toMapCoords(preview.path)} strokeColor={colors.routePreview} strokeWidth={5} />
-              <Marker
-                coordinate={{ latitude: preview.target.lat, longitude: preview.target.lng }}
-                anchor={{ x: 0.5, y: 1 }}
-                // 글자·SVG가 그려진 뒤 크기가 정해지므로 다시 그리기를 켜 둡니다 (끄면 핀이 잘려 보임)
-                tracksViewChanges
-              >
-                <View style={styles.markerWrap}>
-                  <PinLabel text="목적지" />
-                  <DestinationPinIcon width={PIN_W} height={PIN_H} />
-                </View>
-              </Marker>
+              <Polyline
+                coordinates={toMapCoords(preview.path)}
+                strokeColor={colors.routePreview}
+                strokeWidth={5}
+                // 아직 출발 전이라 끊어진 선(대시)으로 그립니다 (출발 후 차량 상세에서는 실선).
+                // 끝을 둥글게 하면 점처럼 보여서 각지게(butt) 그립니다.
+                lineDashPattern={[60, 30]}
+                lineCap="butt"
+              />
             </>
           )}
-          <Marker
-            coordinate={{ latitude: vehicle.position.lat, longitude: vehicle.position.lng }}
-            anchor={{ x: 0.5, y: 0.5 }}
-            tracksViewChanges={false}
-          >
-            <VehicleMarkerIcon width={48} height={48} />
-          </Marker>
+          <VehicleMarker vehicle={vehicle} />
         </OsmMap>
 
         {/* 지도 가운데 고정 핀: 지도만 움직이고 핀은 그대로. 핀 끝이 지도 정중앙 */}
-        {!preview && (
-          <View pointerEvents="none" style={[styles.centerPin, moving && styles.centerPinLifted]}>
-            {!moving && !routeNotFound && !tooClose && (
-              <View style={styles.centerPinLabel}>
-                <PinLabel text="여기로 설정" />
-              </View>
-            )}
-            <DestinationPinIcon width={PIN_W} height={PIN_H} />
-          </View>
-        )}
-        {!preview && <View pointerEvents="none" style={[styles.pinShadow, moving && { opacity: 0.4 }]} />}
+        <View pointerEvents="none" style={[styles.centerPin, moving && styles.centerPinLifted]}>
+          {ready && (
+            <View style={styles.centerPinLabel}>
+              <PinLabel text="목적지" />
+            </View>
+          )}
+          <DestinationPinIcon width={PIN_W} height={PIN_H} />
+        </View>
+        <View pointerEvents="none" style={[styles.pinShadow, moving && { opacity: 0.4 }]} />
 
         <FloatingButton label="차량 위치로 이동" style={styles.locate} onPress={() => moveTo(vehicle.position)}>
           <CalibrateIcon width={20} height={20} />
         </FloatingButton>
       </View>
 
-      {/* ── 바텀 시트 ── */}
+      {/* ── 바텀 시트: 선택한 위치 · 경로 정보 · 이름 · 담당자 · 출발 (한 화면) ── */}
       <View style={styles.sheet}>
         <ScrollView
           bounces={false}
@@ -237,109 +260,60 @@ function DispatchContent({ vehicle }: { vehicle: Vehicle }) {
           contentContainerStyle={[styles.sheetContent, { paddingBottom: 8 + insets.bottom }]}
         >
           <View style={styles.handle} />
-          {!preview ? (
-            <>
-              <View style={styles.row}>
-                <Image source={vehicleImage} style={styles.vehicleImage} resizeMode="contain" />
-                <View style={styles.rowText}>
-                  <Text style={styles.caption}>배차 차량</Text>
-                  <Text style={styles.vehicleId}>{vehicle.vin}</Text>
-                </View>
-                <StatusChip label={status.label} tone={status.tone} />
-              </View>
+          {place}
 
-              {routeNotFound ? (
-                <PlaceRow
-                  tone="danger"
-                  caption="경로를 찾을 수 없어요"
-                  title="이 위치까지 갈 수 있는 도로가 없어요"
-                  sub="도로와 가까운 곳으로 핀을 옮겨 주세요"
-                />
-              ) : moving ? (
-                <PlaceRow caption="선택한 위치" title="위치를 맞추는 중…" sub="지도를 멈추면 위치가 정해져요" muted />
-              ) : tooClose ? (
-                <PlaceRow caption="선택한 위치" title="지금 차량이 있는 곳이에요" sub="지도를 움직여 목적지에 핀을 맞춰 주세요" muted />
-              ) : (
-                <PlaceRow caption="선택한 위치" title="지도에서 선택한 위치" sub={formatCoord(center)} />
+          <View style={styles.stats}>
+            <StatCell label="경로 거리" value={distValue} unit={distUnit} muted={!ready} />
+            <StatDivider />
+            <StatCell label="예상 소요" value={ready ? `${minutes}` : '–'} unit={ready ? '분' : undefined} muted={!ready} />
+            <StatDivider />
+            <StatCell label="주행 속도" value={`${VEHICLE_SPEED_KMH}`} unit="km/h" />
+          </View>
+
+          <TextField
+            label="목적지 이름 (선택)"
+            value={targetName}
+            onChangeText={setTargetName}
+            placeholder={DEFAULT_TARGET_NAME}
+            maxLength={30}
+            returnKeyType="done"
+          />
+
+          <Pressable
+            style={({ pressed }) => [styles.managerRow, pressed && { opacity: 0.8 }]}
+            onPress={() => setPickerOpen(true)}
+            disabled={!managers?.length}
+            accessibilityRole="button"
+            accessibilityLabel={`알림 받을 담당자, ${notifyManager?.name ?? '없음'}, 바꾸기`}
+          >
+            <View style={styles.personIcon}>
+              <PersonIcon width={20} height={20} />
+            </View>
+            <View style={styles.rowText}>
+              <Text style={styles.caption}>알림 받을 담당자</Text>
+              <Text style={styles.managerName} numberOfLines={1}>
+                {notifyManager?.name ?? '담당자를 불러오는 중…'}
+              </Text>
+              {notifyManager && (
+                <Text style={styles.sub} numberOfLines={1}>
+                  {notifyManager.phone} · 출발·도착 알림
+                </Text>
               )}
+            </View>
+            <ChevronRightIcon width={20} height={20} />
+          </Pressable>
 
-              <PrimaryButton
-                label="이 위치로 설정"
-                disabled={moving || routeNotFound || tooClose}
-                loading={previewing}
-                onPress={requestPreview}
-              />
-            </>
-          ) : (
-            <>
-              <View style={styles.destBlock}>
-                <TextField
-                  label="목적지 이름 (선택)"
-                  value={targetName}
-                  onChangeText={setTargetName}
-                  placeholder={DEFAULT_TARGET_NAME}
-                  maxLength={30}
-                  returnKeyType="done"
-                />
-                <View>
-                  <Text style={styles.coord}>{formatCoord(preview.target)}</Text>
-                  {preview.snapDistanceM >= 1 && (
-                    <Text style={styles.snapNote}>
-                      도로 위 가장 가까운 곳({Math.round(preview.snapDistanceM)}m)으로 맞췄어요
-                    </Text>
-                  )}
-                </View>
-              </View>
-
-              <View style={styles.stats}>
-                <StatCell label="경로 거리" value={distValue} unit={distUnit} />
-                <StatDivider />
-                <StatCell label="예상 소요" value={`${minutes}`} unit="분" />
-                <StatDivider />
-                <StatCell label="주행 속도" value={`${VEHICLE_SPEED_KMH}`} unit="km/h" />
-              </View>
-
-              <Pressable
-                style={({ pressed }) => [styles.managerRow, pressed && { opacity: 0.8 }]}
-                onPress={() => setPickerOpen(true)}
-                disabled={!managers?.length}
-                accessibilityRole="button"
-                accessibilityLabel={`알림 받을 담당자, ${notifyManager?.name ?? '없음'}, 바꾸기`}
-              >
-                <View style={styles.personIcon}>
-                  <PersonIcon width={20} height={20} />
-                </View>
-                <View style={styles.rowText}>
-                  <Text style={styles.caption}>알림 받을 담당자</Text>
-                  <Text style={styles.managerName} numberOfLines={1}>
-                    {notifyManager?.name ?? '담당자를 불러오는 중…'}
-                  </Text>
-                  {notifyManager && (
-                    <Text style={styles.sub} numberOfLines={1}>
-                      {notifyManager.phone} · 출발·도착 알림
-                    </Text>
-                  )}
-                </View>
-                <ChevronRightIcon width={20} height={20} />
-              </Pressable>
-
-              <View style={styles.buttons}>
-                <OutlineButton label="다시 선택" onPress={reselect} disabled={sending} style={styles.reselect} />
-                <PrimaryButton
-                  label="출발"
-                  icon={<DiamondIcon width={20} height={20} />}
-                  disabled={!notifyUserId}
-                  loading={sending}
-                  onPress={depart}
-                  style={styles.depart}
-                />
-              </View>
-            </>
-          )}
+          <PrimaryButton
+            label="출발"
+            icon={<DiamondIcon width={20} height={20} />}
+            disabled={!ready || !notifyUserId}
+            loading={sending}
+            onPress={depart}
+          />
         </ScrollView>
       </View>
 
-      <TopBar guide={preview ? '경로를 확인하고 출발해 주세요' : '지도를 움직여 목적지를 선택하세요'} />
+      <TopBar guide={`${vehicle.vin} · 지도를 움직여 목적지를 고르세요`} />
 
       <ManagerPickerSheet
         visible={pickerOpen}

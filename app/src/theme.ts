@@ -21,8 +21,9 @@ export const colors = {
 
   // 아직 Figma 변수가 없는 값 (연동 가이드 기준)
   warn: '#F2A900', // 네트워크 지연 '주의' 구간
-  routePreview: '#2F80ED', // 지도 경로 미리보기
-  routeConfirmed: '#0E6E7E', // 지도 확정 경로 (청록-남색, OSM 녹지 위에서도 잘 보이는 색)
+  // 지도 경로선: 상태 칩 '작업 중'과 같은 파랑으로 통일. 미리보기는 점선, 출발 후 확정 경로는 실선으로 구분합니다.
+  routePreview: '#2F5BEA', // 지도 경로 미리보기 (점선)
+  routeConfirmed: '#2F5BEA', // 지도 확정 경로 (실선) · 목적지 깃발
 } as const;
 
 export const spacing = { xs: 4, sm: 8, md: 12, lg: 16, xl: 20, xxl: 24 } as const;

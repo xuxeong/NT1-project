@@ -1,7 +1,6 @@
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import { Marker } from 'react-native-maps';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ErrorState } from '@/components/ErrorState';
@@ -9,6 +8,7 @@ import { ClearIcon, FilterIcon, MapIcon, SearchIcon } from '@/components/icons';
 import { OsmMap } from '@/components/OsmMap';
 import { SkeletonBlock, SkeletonGroup, VehicleCardSkeleton } from '@/components/Skeleton';
 import { VehicleCard } from '@/components/VehicleCard';
+import { VehicleMarker } from '@/components/VehicleMarker';
 import { useAsync } from '@/hooks/useAsync';
 import { useUserLocation } from '@/hooks/useUserLocation';
 import { fetchVehicles } from '@/remote';
@@ -155,11 +155,11 @@ export default function VehicleListScreen() {
       ) : (
         <OsmMap style={styles.map}>
           {filtered.map((v) => (
-            <Marker
+            <VehicleMarker
               key={v.vin}
-              coordinate={{ latitude: v.position.lat, longitude: v.position.lng }}
-              title={v.vin}
-              onCalloutPress={() => openVehicle(v.vin)}
+              vehicle={v}
+              showLabel
+              onPress={() => openVehicle(v.vin)}
             />
           ))}
         </OsmMap>

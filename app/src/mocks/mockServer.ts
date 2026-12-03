@@ -10,7 +10,7 @@ import { makeMockPreview, MOCK_ROUTES } from '@/mocks/dispatch';
 // 화면은 이 파일에서만 가져가도록 다시 내보냅니다 (경로를 찾을 수 없음 = 서버 422)
 export { MockRouteNotFoundError } from '@/mocks/dispatch';
 import { MOCK_MANAGER_ACCOUNTS } from '@/mocks/managers';
-import { advanceMockDriving } from '@/mocks/driving';
+import { advanceMockDriving, remainingMockRoute } from '@/mocks/driving';
 import { makeMockNotification, MOCK_NOTIFICATIONS, mockSender, vehicleManagerIds } from '@/mocks/notifications';
 import { applyMockAction, applyMockFaultReport, type VehicleAction } from '@/mocks/vehicleActions';
 import { findMockVehicle, MOCK_VEHICLES } from '@/mocks/vehicles';
@@ -214,7 +214,8 @@ export function sendMockDispatch(vehicle: Vehicle, request: DispatchRequest, dis
   );
 }
 
-/** 진행 중인 작업의 확정 경로 (서버: GET /api/dispatch/{vehicle_id}/route). 작업이 없으면 빈 배열 */
+/** 진행 중인 작업의 남은 경로 (서버: GET /api/dispatch/{vehicle_id}/route의 path). 작업이 없으면 빈 배열 */
 export function fetchMockRoute(vin: string): Promise<LatLng[]> {
-  return respond(() => MOCK_ROUTES.get(vin) ?? [], LOAD_DELAY_MS, MOCK_SCENARIO === 'load-error');
+  // 서버처럼 차량 현재 위치부터 남은 경로만 돌려줍니다 (지나온 길은 빠짐)
+  return respond(() => remainingMockRoute(vin), LOAD_DELAY_MS, MOCK_SCENARIO === 'load-error');
 }

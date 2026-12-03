@@ -39,7 +39,6 @@ import {
   PowerIcon,
   SensorIcon,
   SpeakerIcon,
-  VehicleMarkerIcon,
   WarningIcon,
 } from '@/components/icons';
 import { OsmMap } from '@/components/OsmMap';
@@ -48,6 +47,7 @@ import { StatusChip, type ChipTone } from '@/components/StatusChip';
 import { DriveTypeSheet } from '@/components/DriveTypeSheet';
 import { SensorStatusSheet } from '@/components/SensorStatusSheet';
 import { TaskInfoSheet } from '@/components/TaskInfoSheet';
+import { VehicleMarker } from '@/components/VehicleMarker';
 import { C_TRACK_CENTER, MAP_ATTRIBUTION } from '@/constants/map';
 import { useAsync } from '@/hooks/useAsync';
 import { useVehicleCommunication } from '@/hooks/useVehicleCommunication';
@@ -86,6 +86,8 @@ const closeDetail = () => (router.canGoBack() ? router.back() : router.replace('
  * 주행 중일 때 차량 상태를 다시 불러오는 주기 (서버 실시간 위치 갱신과 같은 1초).
  */
 const LIVE_REFRESH_MS = 1000;
+/** 주행 중 남은 경로를 다시 받는 주기 (차량 위치 갱신과 같은 1초) */
+const ROUTE_REFRESH_MS = 1000;
 
 
 
@@ -237,6 +239,8 @@ export default function VehicleDetailScreen() {
   );
 
   // 작업 중이면 확정 경로를 지도에 그립니다 (서버: GET /api/dispatch/{vehicle_id}/route).
+  // 서버는 현재 위치부터 목적지까지 '남은 경로'를 주므로, 주행 중에는 1초마다 다시 받아서 지나온 선을 지웁니다.
+  // 일시정지 중에는 남은 경로가 바뀌지 않아 한 번만 받습니다.
   // 작업이 끝나면 지도는 inMission 조건으로 경로를 숨기므로 따로 비우지 않습니다.
   const missionKey = vehicle?.mission?.missionSubId;
   const activeMission = vehicle?.missionStatus === 1 || vehicle?.missionStatus === 2;
@@ -254,23 +258,35 @@ export default function VehicleDetailScreen() {
     };
     reloadRoute();
     const unsubscribe = subscribeRecovered(reloadRoute);
+    // 주행 중: 1초마다 남은 경로 갱신 (서버 연결이 끊긴 동안에는 공통 복구가 끝날 때까지 쉼)
+    const timer = driving
+      ? setInterval(() => {
+          if (['unknown', 'connected'].includes(getConnection().phase)) reloadRoute();
+        }, ROUTE_REFRESH_MS)
+      : null;
     return () => {
       cancelled = true;
       unsubscribe();
+      if (timer) clearInterval(timer);
     };
-  }, [vin, activeMission, missionKey]);
+  }, [vin, activeMission, missionKey, driving]);
 
-  // 지도는 평소에는 차량이 움직여도 따라가지 않습니다.
-  // 시트 오른쪽 위의 '차량 위치로 이동' 버튼을 누르면 그때부터 차량을 계속 따라가고, 다시 누르면 멈춥니다.
-  // 사용자가 지도를 손으로 움직이면(onPanDrag)도 따라가기를 멈춥니다 (확대 정도는 그대로).
+  // 지도 따라가기: 상세 화면에 들어오면 기본으로 켜져서 차량이 지도 가운데에 오고, 움직이면 계속 따라갑니다.
+  // 사용자가 지도를 손으로 움직이면(onPanDrag) 꺼지고, 시트 오른쪽 위 '차량 위치로 이동' 버튼을 누르면
+  // 다시 켜지면서 차량을 가운데로 옮깁니다 (확대 정도는 그대로).
   // 이 지도는 위쪽 버튼 줄과 시트만큼 mapPadding이 있어서, 가리지 않는 영역의 가운데에 차량이 옵니다.
-  const [following, setFollowing] = useState(false);
+  const [following, setFollowing] = useState(true);
+  const [mapReady, setMapReady] = useState(false);
   const followLat = vehicle?.position.lat;
   const followLng = vehicle?.position.lng;
-  useEffect(() => {
-    if (!following || followLat === undefined || followLng === undefined) return;
+  const centerOnVehicle = useCallback(() => {
+    if (followLat === undefined || followLng === undefined) return;
     mapRef.current?.animateCamera({ center: { latitude: followLat, longitude: followLng } }, { duration: 800 });
-  }, [following, followLat, followLng]);
+  }, [followLat, followLng]);
+  // 지도 준비가 끝났을 때, 차량 위치가 바뀔 때, 시트 높이가 정해질 때(가운데 위치가 달라짐) 다시 맞춥니다.
+  useEffect(() => {
+    if (mapReady && following) centerOnVehicle();
+  }, [mapReady, following, centerOnVehicle, sheetH]);
 
   const topBar = (onSensorsPress?: () => void, onFaultPress?: () => void) => (
     <View style={[styles.topBar, { paddingTop: insets.top + 6 }]} pointerEvents="box-none">
@@ -390,6 +406,7 @@ export default function VehicleDetailScreen() {
           ref={mapRef}
           key={vehicle.vin}
           style={StyleSheet.absoluteFill}
+          onMapReady={() => setMapReady(true)}
           onPanDrag={() => setFollowing(false)}
           // 출처 표시는 시트를 따라 움직이도록 시트 위에 따로 그립니다 (아래 sheetAttribution)
           attributionStyle={styles.attributionHidden}
@@ -399,7 +416,7 @@ export default function VehicleDetailScreen() {
         >
           {inMission && route.length > 1 && (
             <>
-              {/* 확정 경로: 흰 테두리 + 청록-남색 선, 끝에 목적지 깃발 (Figma: 차량 상세 화면 · 작업 중 경로선) */}
+              {/* 확정 경로: 흰 테두리 + 파란 실선, 끝에 목적지 깃발 (Figma: 차량 상세 화면 · 작업 중 경로선) */}
               <Polyline coordinates={toMapCoords(route)} strokeColor={colors.sheet} strokeWidth={9} />
               <Polyline coordinates={toMapCoords(route)} strokeColor={colors.routeConfirmed} strokeWidth={5} />
               <Marker
@@ -412,9 +429,7 @@ export default function VehicleDetailScreen() {
               </Marker>
             </>
           )}
-          <Marker coordinate={{ latitude: lat, longitude: lng }} anchor={{ x: 0.5, y: 0.5 }} tracksViewChanges={false}>
-            <VehicleMarkerIcon width={48} height={48} />
-          </Marker>
+          <VehicleMarker vehicle={vehicle} />
         </OsmMap>
         {topBar(
           () => setSensorSheetOpen(true),
@@ -612,9 +627,13 @@ export default function VehicleDetailScreen() {
         ]}
       >
         <FloatingButton
-          label={following ? '차량 따라가기 끄기' : '차량 위치로 이동하고 따라가기'}
+          label={following ? '차량 따라가는 중' : '차량 위치로 이동'}
           style={[styles.locateButton, following && styles.locateButtonOn]}
-          onPress={() => setFollowing((on) => !on)}
+          onPress={() => {
+            // 이미 따라가는 중이어도 누르면 바로 가운데로 옮깁니다.
+            setFollowing(true);
+            centerOnVehicle();
+          }}
         >
           <CalibrateIcon width={20} height={20} />
         </FloatingButton>
