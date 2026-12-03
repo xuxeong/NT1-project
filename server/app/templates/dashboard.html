@@ -457,20 +457,51 @@
       });
     }
 
+    // 목적지에서부터 잔여 거리를 역산하여 교차로나 GPS 오차에도 진행 구간을 유지합니다.
+    function remainingRoutePath(path, remaining) {
+      if (path.length < 2 || !Number.isFinite(remaining)) return path;
+      if (remaining <= 0) return path.slice(-1);
+      let left = remaining;
+      for (let i = path.length - 1; i > 0; i--) {
+        const a = path[i - 1], b = path[i];
+        const length = L.latLng(a.lat, a.lng).distanceTo(L.latLng(b.lat, b.lng));
+        if (length <= 0) continue;
+        if (left < length) {
+          const ratio = left / length;
+          return [{lat: b.lat + (a.lat - b.lat) * ratio,
+                   lng: b.lng + (a.lng - b.lng) * ratio}, ...path.slice(i)];
+        }
+        left -= length;
+      }
+      return path;
+    }
+
     function showConfirmedRoute() {
-      if (confirmedPath) map.removeLayer(confirmedPath);
-      if (confirmedDestinationMarker) map.removeLayer(confirmedDestinationMarker);
-      confirmedPath = confirmedDestinationMarker = null;
-      const path = confirmedRoutes.get(selectedVehicleId);
-      if (!path?.length) return;
-      confirmedPath = L.polyline(path.map(p => [p.lat, p.lng]), {
-        color: '#a78bfa', weight: 6, opacity: 0.85, interactive: false
-      }).addTo(map);
-      const endpoint = path[path.length - 1];
-      confirmedDestinationMarker = L.circleMarker([endpoint.lat, endpoint.lng], {
+      const vehicle = vehiclesById.get(selectedVehicleId);
+      const fullPath = confirmedRoutes.get(selectedVehicleId);
+      if (!vehicle?.task || vehicle.task.phase === 'arrived' || !fullPath?.length) {
+        if (confirmedPath) map.removeLayer(confirmedPath);
+        if (confirmedDestinationMarker) map.removeLayer(confirmedDestinationMarker);
+        confirmedPath = confirmedDestinationMarker = null;
+        return;
+      }
+      const path = remainingRoutePath(fullPath, vehicle.task.remaining_distance_m);
+      const coords = path.map(p => [p.lat, p.lng]);
+      if (path.length > 1) {
+        if (confirmedPath) confirmedPath.setLatLngs(coords);
+        else confirmedPath = L.polyline(coords, {
+          color: '#a78bfa', weight: 6, opacity: 0.85, interactive: false
+        }).addTo(map);
+      } else if (confirmedPath) {
+        map.removeLayer(confirmedPath);
+        confirmedPath = null;
+      }
+      const endpoint = fullPath[fullPath.length - 1];
+      if (confirmedDestinationMarker) confirmedDestinationMarker.setLatLng([endpoint.lat, endpoint.lng]);
+      else confirmedDestinationMarker = L.circleMarker([endpoint.lat, endpoint.lng], {
         radius: 10, color: '#ffffff', weight: 3, fillColor: '#a78bfa', fillOpacity: 1
-      }).addTo(map).bindTooltip('목적지', {direction: 'top', offset: [0, -10]});
-      confirmedDestinationMarker.bindPopup('호출 확정 목적지');
+      }).addTo(map).bindTooltip('목적지', {direction: 'top', offset: [0, -10]})
+        .bindPopup('호출 확정 목적지');
     }
 
     function selectVehicle(id) {
@@ -487,7 +518,7 @@
     async function syncConfirmedRoute(vehicle) {
       const id = vehicle.id;
       const taskId = vehicle.task?.task_id ?? null;
-      if (!taskId) {
+      if (!taskId || vehicle.task.phase === 'arrived') {
         // 작업 취소·초기화 시 이전 작업 경로를 지웁니다.
         const hadRoute = confirmedRoutes.delete(id);
         confirmedRouteTasks.delete(id);
@@ -507,8 +538,9 @@
         if (!response.ok) throw new Error('확정 경로 조회 실패');
         const data = await response.json();
         // 응답을 기다리는 동안 새 배차·취소·차량 전환이 발생할 수 있습니다.
-        if (vehiclesById.get(id)?.task?.task_id !== taskId || data.task_id !== taskId) return;
-        confirmedRoutes.set(id, data.path);
+        if (vehiclesById.get(id)?.task?.task_id !== taskId ||
+            vehiclesById.get(id)?.task?.phase === 'arrived' || data.task_id !== taskId) return;
+        confirmedRoutes.set(id, data.full_path ?? data.path);
         confirmedRouteTasks.set(id, taskId);
         if (id === selectedVehicleId) showConfirmedRoute();
       } catch (error) {
@@ -566,6 +598,7 @@
       const selected = vehiclesById.get(selectedVehicleId);
       if (selected) updateVehicleUI(selected);
       else updateDispatchAvailability();
+      showConfirmedRoute();
       updateVehicleMarkerStyles();
     }
 
