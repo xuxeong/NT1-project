@@ -224,6 +224,11 @@ class VehicleState(BaseModel):
         )
 
     @property
+    def is_driving(self) -> bool:
+        """실제 이동 중이거나 가속 직전 주행(DRIVING) 상태인지 여부"""
+        return bool(self.speed_kmh != 0 or self.task_status == TaskStatus.DRIVING)
+
+    @property
     def dispatch_available(self) -> bool:
         return bool(
             self.motion_allowed and self.speed_kmh == 0

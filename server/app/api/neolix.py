@@ -306,7 +306,7 @@ async def planning_route(body: VehicleRequest):
 async def cancel(vin: str):
     state = vehicle(vin)
     mission = resolve_mission(vin)
-    if (state.speed_kmh != 0 or mission is None or state.task is not mission.task
+    if (state.is_driving or mission is None or state.task is not mission.task
             or mission.task.phase == TaskPhase.ARRIVED):
         raise MockError(409, "MOCK_STATE", "정차 상태의 작업만 취소할 수 있습니다.")
     simulator.stop(vin)
@@ -319,7 +319,7 @@ async def power(body: PowerRequest):
     state = vehicle(body.vin)
     if body.handleType not in (1, 2):
         raise MockError(422, "MOCK_INVALID", "handleType은 1 또는 2여야 합니다.")
-    if body.handleType == 2 and state.speed_kmh != 0:
+    if body.handleType == 2 and state.is_driving:
         raise MockError(409, "MOCK_STATE", "정차 후 전원을 끌 수 있습니다.")
     if not simulator.control(state.id, power=body.handleType == 1):
         raise MockError(409, "MOCK_STATE", "현재 차량 상태에서 전원을 제어할 수 없습니다.")
