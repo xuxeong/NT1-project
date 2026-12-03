@@ -39,7 +39,6 @@ import {
   PowerIcon,
   SensorIcon,
   SpeakerIcon,
-  VehicleMarkerIcon,
   WarningIcon,
 } from '@/components/icons';
 import { OsmMap } from '@/components/OsmMap';
@@ -48,6 +47,7 @@ import { StatusChip, type ChipTone } from '@/components/StatusChip';
 import { DriveTypeSheet } from '@/components/DriveTypeSheet';
 import { SensorStatusSheet } from '@/components/SensorStatusSheet';
 import { TaskInfoSheet } from '@/components/TaskInfoSheet';
+import { VehicleMarker } from '@/components/VehicleMarker';
 import { C_TRACK_CENTER, MAP_ATTRIBUTION } from '@/constants/map';
 import { useAsync } from '@/hooks/useAsync';
 import { useVehicleCommunication } from '@/hooks/useVehicleCommunication';
@@ -418,9 +418,7 @@ export default function VehicleDetailScreen() {
               </Marker>
             </>
           )}
-          <Marker coordinate={{ latitude: lat, longitude: lng }} anchor={{ x: 0.5, y: 0.5 }} tracksViewChanges={false}>
-            <VehicleMarkerIcon width={48} height={48} />
-          </Marker>
+          <VehicleMarker vehicle={vehicle} />
         </OsmMap>
         {topBar(
           () => setSensorSheetOpen(true),
