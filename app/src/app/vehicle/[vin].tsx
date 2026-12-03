@@ -52,7 +52,14 @@ import { C_TRACK_CENTER, MAP_ATTRIBUTION } from '@/constants/map';
 import { useAsync } from '@/hooks/useAsync';
 import { useVehicleCommunication } from '@/hooks/useVehicleCommunication';
 import { useUserLocation } from '@/hooks/useUserLocation';
-import { fetchRoute, fetchVehicle, sendVehicleAction, sendVehicleFaultReport, userMessage } from '@/remote';
+import {
+  fetchRoute,
+  fetchVehicle,
+  isStateConflict,
+  sendVehicleAction,
+  sendVehicleFaultReport,
+  userMessage,
+} from '@/remote';
 import type { VehicleAction } from '@/mocks/vehicleActions';
 import { useAuth } from '@/store/auth';
 import { useNotifications } from '@/store/notifications';
@@ -331,7 +338,7 @@ export default function VehicleDetailScreen() {
           <View style={[styles.sheetContent, { paddingBottom: 8 + insets.bottom }]}>
             <View style={styles.handle} />
             {error && !loading ? (
-              <ErrorState surface="sheet" onRetry={reload} style={styles.sheetError} />
+              <ErrorState surface="sheet" error={error} onRetry={reload} style={styles.sheetError} />
             ) : (
               <SkeletonGroup>
                 <VehicleDetailSkeleton />
@@ -346,13 +353,13 @@ export default function VehicleDetailScreen() {
   if (!vehicle) {
     return (
       <View style={[styles.notFound, { paddingTop: insets.top }]}>
-        <Text style={styles.notFoundText}>차량을 찾을 수 없어요.</Text>
+        <Text style={styles.notFoundText}>차량을 찾을 수 없어요</Text>
         <SecondaryButton label="목록으로" onPress={closeDetail} />
       </View>
     );
   }
 
-  /** 제어 요청을 보내고, 성공하면 바뀐 상태로 화면을 갱신합니다. 실패하면 토스트로 알립니다. */
+  /** 제어 요청을 보내고, 성공하면 바뀐 상태로 화면을 갱신합니다. 실패하면 토스트로 알리고, 409면 상태를 다시 불러옵니다. */
   const act = async (...actions: VehicleAction[]) => {
     if (pending) return;
     setPending(actions[actions.length - 1]);
@@ -361,8 +368,9 @@ export default function VehicleDetailScreen() {
       for (const a of actions) next = await sendVehicleAction(next, a);
       setVehicle(next);
     } catch (e) {
-      // 서버가 거절한 이유(예: 주행 중에는 취소할 수 없음)를 그대로 알려 줍니다.
       showToast(userMessage(e));
+      // 409: 그사이 차량 상태가 바뀜 → 최신 상태를 다시 받아 상태 칩·버튼을 맞춥니다.
+      if (isStateConflict(e)) reload();
     } finally {
       setPending(null);
     }

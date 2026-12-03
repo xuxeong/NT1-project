@@ -68,5 +68,5 @@ export const sendDispatch = USE_MOCK ? viaMock(sendMockDispatch) : dispatch.send
 export const fetchRoute = USE_MOCK ? viaMock(fetchMockRoute) : dispatch.fetchRoute;
 
 export { USE_MOCK } from './api/config';
-export { ApiError, userMessage } from './api/errors';
+export { ApiError, isStateConflict, userMessage } from './api/errors';
 export type { ApiErrorKind } from './api/errors';

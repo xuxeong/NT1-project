@@ -24,6 +24,7 @@ import {
   ApiError,
   fetchVehicle,
   fetchVehicleManagers,
+  isStateConflict,
   previewDispatch,
   sendDispatch,
   userMessage,
@@ -68,11 +69,11 @@ export default function DispatchScreen() {
           <OsmMap style={styles.map} attributionStyle={styles.attribution} />
           <View style={[styles.sheet, styles.sheetCenter, { paddingBottom: 24 + insets.bottom }]}>
             {error && !loading ? (
-              <ErrorState surface="sheet" onRetry={reload} />
+              <ErrorState surface="sheet" error={error} onRetry={reload} />
             ) : loading ? (
               <ActivityIndicator color={colors.accent} />
             ) : (
-              <Text style={styles.sub}>차량을 찾을 수 없어요.</Text>
+              <Text style={styles.sub}>차량을 찾을 수 없어요</Text>
             )}
           </View>
           <TopBar guide="지도를 움직여 목적지를 선택하세요" />
@@ -161,9 +162,11 @@ function DispatchContent({ vehicle }: { vehicle: Vehicle }) {
       showToast('주행을 시작했어요', 'info');
       router.back();
     } catch (e) {
-      // 서버 409(전원 꺼짐·고장·작업 중 등)는 서버가 알려 준 이유를 그대로 보여 줍니다.
       showToast(userMessage(e));
-      setSending(false);
+      // 409: 그사이 차량 상태가 바뀌어 배차할 수 없음 → 차량 상세로 돌아가 바뀐 상태를 보여 줍니다
+      // (상세 화면은 다시 보일 때 최신 상태를 불러옵니다).
+      if (isStateConflict(e)) router.back();
+      else setSending(false);
     }
   };
 
