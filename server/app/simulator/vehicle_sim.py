@@ -159,7 +159,7 @@ class VehicleSimulator:
             paused=False,
         )
         vehicle.gear = Gear.D
-        vehicle.speed_kmh = 15.0
+        vehicle.speed_kmh = 0.0
         if self._waypoints[vehicle_id]:
             nxt = self._waypoints[vehicle_id][0]
             vehicle.heading = calculate_bearing_deg(vehicle.lat, vehicle.lng, nxt[0], nxt[1])
@@ -215,7 +215,7 @@ class VehicleSimulator:
             'task': vehicle.task,
             'path': deepcopy(plan['path']),
         }
-        vehicle.speed_kmh, vehicle.gear = 15.0, Gear.D
+        vehicle.speed_kmh, vehicle.gear = 0.0, Gear.D
         if self._waypoints[vehicle_id]:
             nxt = self._waypoints[vehicle_id][0]
             vehicle.heading = calculate_bearing_deg(vehicle.lat, vehicle.lng, nxt[0], nxt[1])
@@ -251,7 +251,7 @@ class VehicleSimulator:
             loops_total=loops_total,
         )
         vehicle.gear = Gear.D
-        vehicle.speed_kmh = 15.0
+        vehicle.speed_kmh = 0.0
         # 시작점까지 접근한 다음 route.path 전체를 순서대로 주행합니다.
         # stop_ids 최단 경로로 다시 계산하면 세부 시험 구간이 생략됩니다.
         self._target_queues[vehicle_id] = []
@@ -277,7 +277,7 @@ class VehicleSimulator:
             return False
         vehicle.task.paused = False
         vehicle.task.phase = TaskPhase.DRIVING
-        vehicle.speed_kmh = 15.0
+        vehicle.speed_kmh = 0.0
         vehicle.gear = Gear.D
         print(f"[Sim] 차량 {vehicle_id} 주행 재개")
         return True
@@ -343,8 +343,32 @@ class VehicleSimulator:
         v = self.vehicles[vehicle_id]
         return [(v.lat, v.lng), *self._waypoints.get(vehicle_id, [])]
 
+    def _next_speed_mps(self, vehicle_id):
+        """가감속 한계, 전방 커브와 정지 거리를 반영한 다음 속도(m/s)."""
+        vehicle = self.vehicles[vehicle_id]
+        points = self.planned_path(vehicle_id)
+        remaining = path_length(points)
+        acceleration, braking = 0.7, 1.2  # m/s²（1Hz）
+        target = min(15.0 / 3.6, math.sqrt(2 * braking * remaining))
+        ahead = 0.0
+        for a, b, c in zip(points, points[1:], points[2:]):
+            segment = haversine_distance_m(*a, *b)
+            ahead += segment
+            if ahead > 40.0:
+                break
+            if segment < 0.05 or haversine_distance_m(*b, *c) < 0.05:
+                continue
+            incoming = calculate_bearing_deg(*a, *b)
+            outgoing = calculate_bearing_deg(*b, *c)
+            angle = abs((outgoing - incoming + 180) % 360 - 180)
+            if angle >= 20:
+                corner_speed = (6.0 if angle >= 60 else 10.0) / 3.6
+                target = min(target, math.sqrt(corner_speed ** 2 + 2 * braking * ahead))
+        current = max(0.0, vehicle.speed_kmh / 3.6)
+        return max(0.0, min(current + acceleration, max(current - braking, target)))
+
     def tick_one_second(self):
-        """Advance a fixed distance along OSM road segments, including corners."""
+        """가변 속도로 도로를 따라 이동하며 커브와 목적지에 접근하면 감속합니다."""
         for v_id, v in self.vehicles.items():
             if v.task and v.task.phase == TaskPhase.DRIVING and not v.motion_allowed:
                 v.task.paused = True
@@ -352,7 +376,8 @@ class VehicleSimulator:
                 v.speed_kmh, v.gear = 0.0, Gear.P
             if not v.power or not v.task or v.task.paused or v.task.phase != TaskPhase.DRIVING:
                 continue
-            budget = 15.0 / 3.6
+            speed_mps = self._next_speed_mps(v_id)
+            budget = speed_mps
             moved = 0.0
             while v.task and v.task.phase == TaskPhase.DRIVING:
                 points = self._waypoints.get(v_id, [])
@@ -413,7 +438,7 @@ class VehicleSimulator:
                 v.battery = max(0.0, round(v.battery - 0.015 * moved / (15 / 3.6), 3))
                 v.latency_ms = max(20, min(120, v.latency_ms + random.randint(-5, 5)))
             if v.task and v.task.phase == TaskPhase.DRIVING:
-                v.speed_kmh, v.gear = 15.0, Gear.D
+                v.speed_kmh, v.gear = speed_mps * 3.6, Gear.D
                 rem = path_length(self.planned_path(v_id))
                 v.task.remaining_distance_m = rem
                 total = v.task.total_distance_m
