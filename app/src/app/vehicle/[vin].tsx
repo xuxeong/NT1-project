@@ -93,6 +93,8 @@ const closeDetail = () => (router.canGoBack() ? router.back() : router.replace('
  * 주행 중일 때 차량 상태를 다시 불러오는 주기 (서버 실시간 위치 갱신과 같은 1초).
  */
 const LIVE_REFRESH_MS = 1000;
+/** 정차·일시정지 중 대시보드 제어·장애 주입/해제를 반영하기 위한 조회 주기 (목록 탭과 같은 3초) */
+const IDLE_REFRESH_MS = 3000;
 /** 주행 중 남은 경로를 다시 받는 주기 (차량 위치 갱신과 같은 1초) */
 const ROUTE_REFRESH_MS = 1000;
 
@@ -213,16 +215,18 @@ export default function VehicleDetailScreen() {
     }, [reload]),
   );
 
-  // 주행 중이면 화면을 보는 동안 1초마다 다시 불러와서 차량 위치·남은 거리·도착을 바로 보여 줍니다.
-  // 버튼 요청을 보내는 중에는 응답과 섞이지 않도록 건너뜁니다.
+  // 화면을 보는 동안 주기적으로 다시 불러와 차량 위치·센서·장애 주입/해제·대시보드 제어를 반영합니다.
+  // 주행 중은 1초, 정차·일시정지 중은 3초 주기로 갱신하며 버튼 요청 중에는 응답과 섞이지 않도록 건너뜁니다.
   const driving = vehicle?.missionStatus === 1;
+  const loaded = vehicle !== undefined;
   const pendingRef = useRef(pending);
   useEffect(() => {
     pendingRef.current = pending;
   }, [pending]);
   useFocusEffect(
     useCallback(() => {
-      if (!driving) return;
+      if (!loaded) return;
+      const intervalMs = driving ? LIVE_REFRESH_MS : IDLE_REFRESH_MS;
       let busy = false;
       let cancelled = false;
       const timer = setInterval(() => {
@@ -233,16 +237,16 @@ export default function VehicleDetailScreen() {
           .then((next) => {
             if (!next || pendingRef.current || cancelled || recoveredAt !== getConnection().recoveredAt) return;
             setVehicle(next);
-            // 방금 도착했으면 알림을 바로 조회해서 도착 확인 창을 기다림 없이 띄웁니다 (평소엔 10초 주기)
-            if (next.missionStatus === 3) refreshNotifications();
+            // 주행 중 방금 도착했으면 알림을 바로 조회해서 도착 확인 창을 기다림 없이 띄웁니다 (평소엔 10초 주기)
+            if (driving && next.missionStatus === 3) refreshNotifications();
           })
           .catch(() => {
             // 공통 연결 복구가 정상 상태를 확인한 뒤 다음 조회를 진행합니다.
           })
           .finally(() => {busy = false;});
-      }, LIVE_REFRESH_MS);
+      }, intervalMs);
       return () => {cancelled = true; clearInterval(timer);};
-    }, [driving, vin, refreshNotifications]),
+    }, [loaded, driving, vin, refreshNotifications]),
   );
 
   // 작업 중이면 확정 경로를 지도에 그립니다 (서버: GET /api/dispatch/{vehicle_id}/route).

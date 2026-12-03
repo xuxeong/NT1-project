@@ -8,9 +8,17 @@ from app.config import DATABASE_URL
 Base = declarative_base()
 
 
+def _normalize_db_url(db_url: str) -> str:
+    """SQLAlchemy 2.1+에서 기본 postgresql:// 드라이버가 psycopg(v3)로 바뀐 환경에서도 psycopg2-binary로 안전 연결합니다."""
+    if db_url.startswith("postgresql://"):
+        return "postgresql+psycopg2://" + db_url[len("postgresql://"):]
+    return db_url
+
+
 def _build_engine(db_url: str):
-    connect_args = {"check_same_thread": False} if db_url.startswith("sqlite") else {}
-    return create_engine(db_url, connect_args=connect_args, pool_pre_ping=True)
+    normalized = _normalize_db_url(db_url)
+    connect_args = {"check_same_thread": False} if normalized.startswith("sqlite") else {}
+    return create_engine(normalized, connect_args=connect_args, pool_pre_ping=True)
 
 
 engine = _build_engine(os.getenv("DATABASE_URL", DATABASE_URL))

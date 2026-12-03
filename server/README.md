@@ -24,8 +24,8 @@
 | **Framework** | FastAPI, Uvicorn | 고성능 비동기 REST API 및 OpenAPI 스펙 생성 |
 | **Concurrency** | asyncio | 초당 1회(1Hz) 백그라운드 가상 주행 물리 루프 |
 | **Data Validation** | Pydantic v2 | 차량 상태 및 배차 요청/응답 데이터 모델링 |
-| **Database** | PostgreSQL 15, SQLite, SQLAlchemy 2.0 | 차량 상태·배차·이벤트·담당자·알림·AOI·POI·장애 이력 영구 적재 및 재시작 복원 (10개 테이블) |
-| **Testing** | pytest, httpx | API 단위 및 비동기 E2E 테스트 (101개 통과) |
+| **Database** | PostgreSQL 15, SQLite, SQLAlchemy 2.0 | 차량 상태·배차·이벤트·담당자·알림·AOI·POI·장애 이력 영구 적재 및 재시작 복원 (10개 테이블, Docker Compose PostgreSQL 15 실검증 완료) |
+| **Testing** | pytest, httpx | API 단위 및 비동기 E2E 테스트 (104개 통과) |
 | **Container** | Docker, Docker Compose | 서버 및 데이터베이스 원클릭 실행 환경 |
 
 ---
@@ -40,7 +40,7 @@
 * **Mock 서버 정식 API·인증 연동, 도로망 경로 탐색 & 장애 주입/복구**: 한승규
   * `app/api/neolix.py`: NT1 제공 정식 Neolix API(`/openapi-server/slvapi/*`), OAuth 토큰 및 SHA-1 서명 검증, 제어 일관성 보완 및 Mock 일시정지/재개 확장 API
   * `app/simulator/road_network.py`: C-Track OSM 도로망(`c_track_roads.json`) 선분 투영 및 일방통행 최단경로 계산
-  * `app/api/dispatch.py`, `app/api/faults.py`: 지도 중앙 핀 경로 미리보기·좌표 배차·잔여 경로 복원, 완료 작업·도착 시각 보존, 통합 이력 조회 및 4종 장애 주입·조건 기반 복구 시스템
+  * `app/api/dispatch.py`, `app/api/faults.py`, `app/simulator/vehicle_sim.py`: 지도 중앙 핀 경로 미리보기·좌표 배차·잔여 경로 복원, 출발 가속 및 커브·도착 감속(가변 속도), 완료 작업·도착 시각 보존, 통합 이력 조회 및 4종 장애 주입·조건 기반 복구 시스템
 
 ---
 
