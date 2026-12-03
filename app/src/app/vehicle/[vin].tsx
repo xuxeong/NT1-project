@@ -86,6 +86,8 @@ const closeDetail = () => (router.canGoBack() ? router.back() : router.replace('
  * 주행 중일 때 차량 상태를 다시 불러오는 주기 (서버 실시간 위치 갱신과 같은 1초).
  */
 const LIVE_REFRESH_MS = 1000;
+/** 주행 중 남은 경로를 다시 받는 주기 (차량 위치 갱신과 같은 1초) */
+const ROUTE_REFRESH_MS = 1000;
 
 
 
@@ -237,6 +239,8 @@ export default function VehicleDetailScreen() {
   );
 
   // 작업 중이면 확정 경로를 지도에 그립니다 (서버: GET /api/dispatch/{vehicle_id}/route).
+  // 서버는 현재 위치부터 목적지까지 '남은 경로'를 주므로, 주행 중에는 1초마다 다시 받아서 지나온 선을 지웁니다.
+  // 일시정지 중에는 남은 경로가 바뀌지 않아 한 번만 받습니다.
   // 작업이 끝나면 지도는 inMission 조건으로 경로를 숨기므로 따로 비우지 않습니다.
   const missionKey = vehicle?.mission?.missionSubId;
   const activeMission = vehicle?.missionStatus === 1 || vehicle?.missionStatus === 2;
@@ -254,11 +258,18 @@ export default function VehicleDetailScreen() {
     };
     reloadRoute();
     const unsubscribe = subscribeRecovered(reloadRoute);
+    // 주행 중: 1초마다 남은 경로 갱신 (서버 연결이 끊긴 동안에는 공통 복구가 끝날 때까지 쉼)
+    const timer = driving
+      ? setInterval(() => {
+          if (['unknown', 'connected'].includes(getConnection().phase)) reloadRoute();
+        }, ROUTE_REFRESH_MS)
+      : null;
     return () => {
       cancelled = true;
       unsubscribe();
+      if (timer) clearInterval(timer);
     };
-  }, [vin, activeMission, missionKey]);
+  }, [vin, activeMission, missionKey, driving]);
 
   // 지도 따라가기: 상세 화면에 들어오면 기본으로 켜져서 차량이 지도 가운데에 오고, 움직이면 계속 따라갑니다.
   // 사용자가 지도를 손으로 움직이면(onPanDrag) 꺼지고, 시트 오른쪽 위 '차량 위치로 이동' 버튼을 누르면
@@ -405,7 +416,7 @@ export default function VehicleDetailScreen() {
         >
           {inMission && route.length > 1 && (
             <>
-              {/* 확정 경로: 흰 테두리 + 청록-남색 선, 끝에 목적지 깃발 (Figma: 차량 상세 화면 · 작업 중 경로선) */}
+              {/* 확정 경로: 흰 테두리 + 파란 실선, 끝에 목적지 깃발 (Figma: 차량 상세 화면 · 작업 중 경로선) */}
               <Polyline coordinates={toMapCoords(route)} strokeColor={colors.sheet} strokeWidth={9} />
               <Polyline coordinates={toMapCoords(route)} strokeColor={colors.routeConfirmed} strokeWidth={5} />
               <Marker

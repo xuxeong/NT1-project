@@ -90,3 +90,23 @@ export function advanceMockDriving(now = Date.now()) {
     };
   });
 }
+
+/**
+ * 남은 경로 (서버 GET /api/dispatch/{vin}/route의 path와 같음): 차량 현재 위치부터 목적지까지.
+ * 진행 비율만큼 지나온 점은 빼고, 맨 앞에 차량 현재 위치를 붙입니다. 작업이 없으면 빈 배열.
+ */
+export function remainingMockRoute(vin: string): LatLng[] {
+  const path = MOCK_ROUTES.get(vin);
+  const v = MOCK_VEHICLES.find((x) => x.vin === vin);
+  const m = v?.mission;
+  if (!path || path.length < 2 || !v || !m) return path ?? [];
+  const ratio = m.routeDistanceM > 0 ? 1 - m.remainingDistanceM / m.routeDistanceM : 0;
+  const travelled = pathLength(path) * ratio;
+  let walked = 0;
+  for (let i = 1; i < path.length; i++) {
+    walked += haversineMeters(path[i - 1], path[i]);
+    if (walked > travelled) return [v.position, ...path.slice(i)];
+  }
+  return [path[path.length - 1]];
+}
+
