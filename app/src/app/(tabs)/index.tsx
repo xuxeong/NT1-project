@@ -119,7 +119,7 @@ export default function VehicleListScreen() {
       </View>
 
       {showError ? (
-        <ErrorState surface="page" onRetry={reload} style={styles.errorState} />
+        <ErrorState surface="page" error={error} onRetry={reload} style={styles.errorState} />
       ) : mode === 'list' && showLoading ? (
         <SkeletonGroup style={styles.list}>
           {[0, 1, 2, 3].map((i) => (

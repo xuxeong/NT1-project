@@ -35,7 +35,11 @@ export function kindFromStatus(status: number): ApiErrorKind {
   return 'server';
 }
 
-/** 토스트·안내에 보여 줄 한국어 문구. 서버가 준 문구가 의미 있는 경우(상태 충돌)에만 그대로 씁니다. */
+/**
+ * 토스트·안내에 보여 줄 한국어 문구 (앱 해요체로 통일).
+ * 서버가 준 문구(습니다체·내부 사유)는 그대로 보여 주지 않고, 상태 코드별 앱 문구를 씁니다.
+ * 409는 이유와 관계없이 한 문구로 알리고, 화면이 최신 차량 상태를 다시 불러와 바뀐 상태를 보여 줍니다.
+ */
 export function userMessage(error: unknown, fallback = '요청을 보내지 못했어요. 다시 시도해 주세요'): string {
   if (!(error instanceof ApiError)) return fallback;
   if (error.code === 'REQUEST_OUTCOME_UNKNOWN') return '처리 결과를 확인하지 못했어요. 연결 복구 후 차량 상태를 확인해 주세요';
@@ -47,12 +51,17 @@ export function userMessage(error: unknown, fallback = '요청을 보내지 못�
     case 'auth':
       return '인증에 실패했어요. 잠시 후 다시 시도해 주세요';
     case 'notFound':
-      return error.message || '대상을 찾을 수 없어요';
+      return '정보를 찾을 수 없어요';
     case 'state':
-      return error.message || '지금은 할 수 없는 요청이에요';
+      return '차량 상태가 바뀌어서 요청을 처리하지 못했어요';
     case 'invalid':
-      return '요청 형식이 올바르지 않아요';
+      return '요청을 처리하지 못했어요. 다시 시도해 주세요';
     default:
       return '서버 오류가 발생했어요. 잠시 후 다시 시도해 주세요';
   }
+}
+
+/** 409: 차량 상태가 바뀌어 요청이 거절됨. 화면은 최신 상태를 다시 불러와야 합니다. */
+export function isStateConflict(error: unknown): boolean {
+  return error instanceof ApiError && error.kind === 'state';
 }

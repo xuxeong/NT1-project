@@ -78,15 +78,15 @@ export function NetworkBoundary({children}: {children: ReactNode}) {
         mark('link','running');
         await adminRequest('GET','/api/health');
         if (stopped) return;
-        mark('link','passed','서버에 연결됐습니다.');
+        mark('link','passed','서버에 연결됐어요');
         stage = 'repair'; mark('repair','running');
         // Both starts use the same real recovery attempt and verification.
         const response = await adminRequest<ReconnectResult>('POST','/api/faults/network/reconnect', {trigger:source === 'automatic' ? 'client_idle_timeout' : 'client_reconnect_button'});
         if (stopped) return;
         if (response.attempted && !response.check?.recovered) {
-          throw new Error(response.check?.method || '복구하지 못했습니다. 서버 장애 상태를 확인해 주세요.');
+          throw new Error(response.check?.method || '복구하지 못했어요. 서버 장애 상태를 확인해 주세요');
         }
-        mark('repair','passed',response.check?.method || '연결 경로를 다시 확인했습니다.');
+        mark('repair','passed',response.check?.method || '연결 경로를 다시 확인했어요');
         // Ignore stale pre-button requests, then require all fresh reads to succeed.
         const revision = beginRecovery();
         stage = 'vehicles'; mark('vehicles','running');
@@ -94,13 +94,13 @@ export function NetworkBoundary({children}: {children: ReactNode}) {
         if (userId) await fetchVehicles(userId);
         else await adminRequest('GET','/api/vehicles');
         if (stopped) return;
-        mark('vehicles','passed','최신 차량 위치와 작업 상태를 받았습니다.');
+        mark('vehicles','passed','최신 차량 위치와 작업 상태를 받았어요');
         stage = 'notifications'; mark('notifications','running');
-        if (userId && !await current.current.refresh()) throw new Error('알림을 다시 불러오지 못했습니다.');
+        if (userId && !await current.current.refresh()) throw new Error('알림을 다시 불러오지 못했어요');
         if (stopped) return;
-        mark('notifications','passed',userId ? '새 알림을 반영했습니다.' : '로그인 전이므로 알림 동기화를 건너뛰었습니다.');
-        if (!finishRecovery(revision)) throw new Error('확인 중 통신 상태가 변경됐습니다. 다시 시도해 주세요.');
-        const message = (source === 'automatic' ? '자동 복구 완료' : '복구 완료') + ' · 최신 차량·작업·알림을 확인했습니다.';
+        mark('notifications','passed',userId ? '새 알림을 반영했어요' : '로그인 전이라서 알림 동기화를 건너뛰었어요');
+        if (!finishRecovery(revision)) throw new Error('확인 중 통신 상태가 바뀌었어요. 다시 시도해 주세요');
+        const message = (source === 'automatic' ? '자동 복구 완료' : '복구 완료') + ' · 최신 차량·작업·알림을 확인했어요';
         setResult({ok:true,message});
         if (before.outageStartedAt !== null) {
           queueRecoveryReport({id:sessionId.current + '.' + before.outageStartedAt,user_id:userId ?? null,
@@ -113,8 +113,8 @@ export function NetworkBoundary({children}: {children: ReactNode}) {
         if (!stopped) {
           recoveryFailed();
           const message = error instanceof ApiError && error.status === 404 && stage === 'repair'
-            ? '서버가 이전 버전입니다. 서버를 재시작해 주세요.'
-            : error instanceof Error ? error.message : '복구 실패 · 다시 시도하거나 장애 상태를 확인해 주세요.';
+            ? '서버가 이전 버전이에요. 서버를 재시작해 주세요'
+            : error instanceof Error ? error.message : '복구 실패 · 다시 시도하거나 장애 상태를 확인해 주세요';
           mark(stage,'failed',message); setResult({ok:false,message});
         }
       } finally {running = false;}
@@ -157,7 +157,7 @@ export function NetworkBoundary({children}: {children: ReactNode}) {
           <View style={styles.row}>
             <View style={styles.message}>
               <Text style={styles.title}>{state.phase === 'recovering' ? (recoverySource === 'automatic' ? '자동 복구 진행 중…' : '복구 진행 중…') : hasFault ? state.reason : result?.message.startsWith('자동') ? '자동 복구 완료' : '복구 완료'}</Text>
-              <Text style={styles.detail}>{result?.message || (autoSeconds !== null ? `마지막 수신 정보입니다. ${autoSeconds}초 후 자동으로 복구를 시도합니다.` : '마지막 수신 정보입니다. 다시 연결을 눌러 복구를 시작하세요.')}</Text>
+              <Text style={styles.detail}>{result?.message || (autoSeconds !== null ? `마지막으로 받은 정보예요. ${autoSeconds}초 후 자동으로 복구를 시도해요` : '마지막으로 받은 정보예요. 다시 연결을 눌러 복구를 시작해 주세요')}</Text>
             </View>
             <Pressable accessibilityRole="button" accessibilityLabel="서버 연결 다시 확인" disabled={state.phase === 'recovering'} onPress={() => retry.current()} style={styles.button}>
               <Text style={styles.title}>{state.phase === 'recovering' ? '복구 중' : result?.ok ? '다시 확인' : '다시 연결'}</Text>
