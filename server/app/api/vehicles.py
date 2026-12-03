@@ -89,7 +89,7 @@ async def control_vehicle(vehicle_id: str, req: ControlRequest):
     vehicle = simulator.get_vehicle(vehicle_id)
     if vehicle is None:
         raise HTTPException(status_code=404, detail=f"차량 {vehicle_id}을 찾을 수 없습니다.")
-    if req.power is False and vehicle.speed_kmh != 0:
+    if req.power is False and vehicle.is_driving:
         raise HTTPException(status_code=409, detail="정차 후 전원을 끌 수 있습니다.")
     ok = simulator.control(vehicle_id, power=req.power)
     if not ok:

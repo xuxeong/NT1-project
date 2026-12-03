@@ -308,7 +308,7 @@ class VehicleSimulator:
         vehicle = self.vehicles.get(vehicle_id)
         if not vehicle:
             return False
-        if power is False and vehicle.speed_kmh != 0:
+        if power is False and vehicle.is_driving:
             return False
         if power is not None:
             vehicle.power = power
