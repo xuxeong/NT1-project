@@ -260,17 +260,22 @@ export default function VehicleDetailScreen() {
     };
   }, [vin, activeMission, missionKey]);
 
-  // 지도는 평소에는 차량이 움직여도 따라가지 않습니다.
-  // 시트 오른쪽 위의 '차량 위치로 이동' 버튼을 누르면 그때부터 차량을 계속 따라가고, 다시 누르면 멈춥니다.
-  // 사용자가 지도를 손으로 움직이면(onPanDrag)도 따라가기를 멈춥니다 (확대 정도는 그대로).
+  // 지도 따라가기: 상세 화면에 들어오면 기본으로 켜져서 차량이 지도 가운데에 오고, 움직이면 계속 따라갑니다.
+  // 사용자가 지도를 손으로 움직이면(onPanDrag) 꺼지고, 시트 오른쪽 위 '차량 위치로 이동' 버튼을 누르면
+  // 다시 켜지면서 차량을 가운데로 옮깁니다 (확대 정도는 그대로).
   // 이 지도는 위쪽 버튼 줄과 시트만큼 mapPadding이 있어서, 가리지 않는 영역의 가운데에 차량이 옵니다.
-  const [following, setFollowing] = useState(false);
+  const [following, setFollowing] = useState(true);
+  const [mapReady, setMapReady] = useState(false);
   const followLat = vehicle?.position.lat;
   const followLng = vehicle?.position.lng;
-  useEffect(() => {
-    if (!following || followLat === undefined || followLng === undefined) return;
+  const centerOnVehicle = useCallback(() => {
+    if (followLat === undefined || followLng === undefined) return;
     mapRef.current?.animateCamera({ center: { latitude: followLat, longitude: followLng } }, { duration: 800 });
-  }, [following, followLat, followLng]);
+  }, [followLat, followLng]);
+  // 지도 준비가 끝났을 때, 차량 위치가 바뀔 때, 시트 높이가 정해질 때(가운데 위치가 달라짐) 다시 맞춥니다.
+  useEffect(() => {
+    if (mapReady && following) centerOnVehicle();
+  }, [mapReady, following, centerOnVehicle, sheetH]);
 
   const topBar = (onSensorsPress?: () => void, onFaultPress?: () => void) => (
     <View style={[styles.topBar, { paddingTop: insets.top + 6 }]} pointerEvents="box-none">
@@ -390,6 +395,7 @@ export default function VehicleDetailScreen() {
           ref={mapRef}
           key={vehicle.vin}
           style={StyleSheet.absoluteFill}
+          onMapReady={() => setMapReady(true)}
           onPanDrag={() => setFollowing(false)}
           // 출처 표시는 시트를 따라 움직이도록 시트 위에 따로 그립니다 (아래 sheetAttribution)
           attributionStyle={styles.attributionHidden}
@@ -612,9 +618,13 @@ export default function VehicleDetailScreen() {
         ]}
       >
         <FloatingButton
-          label={following ? '차량 따라가기 끄기' : '차량 위치로 이동하고 따라가기'}
+          label={following ? '차량 따라가는 중' : '차량 위치로 이동'}
           style={[styles.locateButton, following && styles.locateButtonOn]}
-          onPress={() => setFollowing((on) => !on)}
+          onPress={() => {
+            // 이미 따라가는 중이어도 누르면 바로 가운데로 옮깁니다.
+            setFollowing(true);
+            centerOnVehicle();
+          }}
         >
           <CalibrateIcon width={20} height={20} />
         </FloatingButton>
